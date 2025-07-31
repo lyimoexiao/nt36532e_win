@@ -255,8 +255,13 @@ TchPowerSettingCallback(
                 goto exit;
             }
 
+
+            WdfWaitLockAcquire(ControllerContext->ControllerLock, NULL);
+
             //Load firmware each time after display turned on
             NVTLoadFirmwareFile(ControllerContext->FxDevice, SpbContext);
+
+            WdfWaitLockRelease(ControllerContext->ControllerLock);
 
             break;
         case 2:

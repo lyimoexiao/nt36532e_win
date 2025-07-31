@@ -199,6 +199,8 @@ typedef struct _FT5X_CONTROLLER_CONTEXT
 
 	BYTE MaxFingers;
 
+	unsigned char* EventBuffer;
+
     int HidQueueCount;
 } FT5X_CONTROLLER_CONTEXT;
 

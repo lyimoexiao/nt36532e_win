@@ -174,11 +174,11 @@ TchReadReport(
 // 
 #include "HidCommon.h"
 
-#define X_MASK 0x40, 0x06 //1600 (0x640)
-#define Y_MASK 0x00, 0x0A //2560 (0xA00)
+#define X_MASK 0x10, 0x77 //30480 (0x7710)
+#define Y_MASK 0x60, 0x4F //20320 (0x4F60)
 
-#define X_MASK_PEN 0x80, 0x0C //3200 (0xC80)
-#define Y_MASK_PEN 0x00, 0x14 //5120 (0x1400)
+#define X_MASK_PEN 0x10, 0x77 //30480 (0x7710)
+#define Y_MASK_PEN 0x60, 0x4F //20320 (0x4F60)
 
 #define FOCALTECH_FT5X_DIGITIZER_FINGER_CONTACT \
 	BEGIN_COLLECTION, 0x02, /* Collection (Logical) */ \
@@ -199,11 +199,11 @@ TchReadReport(
 		REPORT_COUNT, 0x01, /* Report Count (1) */ \
 		INPUT, 0x02, /* Input: (Data, Var, Abs) */ \
 		USAGE_PAGE, 0x01, /* Usage Page (Generic Desktop Ctrls) */ \
-		LOGICAL_MAXIMUM_2, X_MASK, /* Logical Maximum (1600) */ \
+		LOGICAL_MAXIMUM_2, X_MASK, /* Logical Maximum (30480) */ \
 		REPORT_SIZE, 0x10, /* Report Size (16) */ \
 		USAGE, 0x30, /* Usage (X) */ \
 		INPUT, 0x02, /* Input: (Data, Var, Abs) */ \
-		LOGICAL_MAXIMUM_2, Y_MASK, /* Logical Maximum (2560) */ \
+		LOGICAL_MAXIMUM_2, Y_MASK, /* Logical Maximum (20320) */ \
 		USAGE, 0x31, /* Usage (Y) */ \
 		INPUT, 0x02, /* Input: (Data, Var, Abs) */ \
 	END_COLLECTION /* End Collection */

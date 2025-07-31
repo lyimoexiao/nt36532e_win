@@ -15,20 +15,6 @@ struct nvt_ts_bin_map {
 
 static struct nvt_ts_bin_map* bin_map;
 
-//NT36523 memory map
-unsigned int EVENT_BUF_ADDR = 0x2FE00;
-/* Phase 2 Host Download */
-unsigned int BOOT_RDY_ADDR = 0x3F10D;
-unsigned int TX_AUTO_COPY_EN = 0x3F7E8;
-/* BLD CRC */
-unsigned int ILM_LENGTH_ADDR = 0x3F118;
-unsigned int DLM_LENGTH_ADDR = 0x3F130;
-unsigned int ILM_DES_ADDR = 0x3F128;
-unsigned int DLM_DES_ADDR = 0x3F12C;
-unsigned int G_ILM_CHECKSUM_ADDR = 0x3F100;
-unsigned int G_DLM_CHECKSUM_ADDR = 0x3F104;
-unsigned int BLD_CRC_EN_ADDR = 0x3F30E;
-
 int nt36xxx_set_page(IN SPB_CONTEXT* SpbContext, IN unsigned int pageaddr)
 {
     unsigned char addr = 0xFF; //set index/page/addr command
@@ -91,10 +77,6 @@ int nt36xxx_bootloader_reset(IN SPB_CONTEXT* SpbContext)
     Interval.QuadPart = RELATIVE(MILLISECONDS(5));
     KeDelayExecutionThread(KernelMode, TRUE, &Interval);
 
-    ret = nt36xxx_write_addr(SpbContext, SPI_RD_FAST_ADDR, 0x00);
-    if (ret)
-        return ret;
-
     return ret;
 }
 
@@ -132,36 +114,20 @@ static void nvt_set_bld_crc_bank(unsigned int DES_ADDR, unsigned int SRAM_ADDR,
     return;
 }
 
-void nvt_bld_crc_enable(SPB_CONTEXT* SpbContext)
-{
-    unsigned char buf[20] = { 0 };
-
-    //---set xdata index to BLD_CRC_EN_ADDR---
-    nt36xxx_set_page(SpbContext, BLD_CRC_EN_ADDR);
-
-    //---read data from index---
-    buf[0] = 0xFF;
-    SpbReadDataSynchronously(SpbContext, SPI_READ_MASK(BLD_CRC_EN_ADDR & 0x7F), buf, 20, FALSE);
-
-    //---write data to index---
-    buf[0] = buf[16] | (0x01 << 7);
-    SpbWriteDataSynchronously(SpbContext, SPI_WRITE_MASK(BLD_CRC_EN_ADDR & 0x7F), buf, 1);
-}
-
 void nvt_fw_crc_enable(SPB_CONTEXT* SpbContext)
 {
-    unsigned char buf[4] = { 0 };
+    unsigned char buf[6] = { 0 };
 
     //---set xdata index to EVENT BUF ADDR---
     nt36xxx_set_page(SpbContext, EVENT_BUF_ADDR);
 
     //---clear fw reset status---
     buf[0] = 0x00;
-    SpbWriteDataSynchronously(SpbContext, SPI_WRITE_MASK(NT36XXX_EVT_RESET_COMPLETE & 0x7F), buf, 1);
+    SpbWriteDataSynchronously(SpbContext, SPI_WRITE_MASK(NT36XXX_EVT_RESET_COMPLETE & 0x7F), buf, 6);
 
     //---enable fw crc---
     buf[0] = 0xAE;	//enable fw crc command
-    SpbWriteDataSynchronously(SpbContext, SPI_WRITE_MASK(NT36XXX_EVT_HOST_CMD & 0x7F), buf, 1);
+    SpbWriteDataSynchronously(SpbContext, SPI_WRITE_MASK(NT36XXX_EVT_HOST_CMD & 0x7F), buf, 6);
 }
 
 void nvt_boot_ready(SPB_CONTEXT* SpbContext)
@@ -175,22 +141,27 @@ void nvt_boot_ready(SPB_CONTEXT* SpbContext)
 	KeDelayExecutionThread(KernelMode, TRUE, &delay);
 }
 
-void disable_pen_input_device(SPB_CONTEXT* SpbContext, BOOLEAN disable)
+void nvt_set_custom_cmd(SPB_CONTEXT* SpbContext, unsigned char cmd, unsigned short value)
 {
-    unsigned char buf[4] = { 0 };
+    unsigned char buf[5] = { 0 };
     
     LARGE_INTEGER delay = { 0 };
     
     delay.QuadPart = RELATIVE(MILLISECONDS(35));
 	KeDelayExecutionThread(KernelMode, TRUE, &delay);
 
-    //---set xdata index to EVENT BUF ADDR---
-    nt36xxx_set_page(SpbContext, EVENT_BUF_ADDR | NT36XXX_EVT_HOST_CMD);
+    nt36xxx_set_page(SpbContext, EVENT_BUF_ADDR);
 
-    //---clear fw reset status---
-    buf[0] = 0x7B;
-    buf[1] = disable;
-    SpbWriteDataSynchronously(SpbContext, SPI_WRITE_MASK(NT36XXX_EVT_HOST_CMD & 0x7F), buf, 2);
+    //event loop will read 0xBF and call xiaomi's cmd parser
+    buf[0] = 0xBF;
+    //0x51 is a command
+    buf[1] = cmd;
+    //0x52 must be 0
+    buf[2] = 0x00;
+    //0x53-0x54 is a short value
+    buf[3] = value & 0xFF;
+    buf[4] = (value >> 8) & 0xFF;
+    SpbWriteDataSynchronously(SpbContext, SPI_WRITE_MASK(0x50), buf, 5);
 }
 
 NTSTATUS
@@ -209,29 +180,10 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
     UNICODE_STRING  NVTFWFilePathKey;
     WDFSTRING NVTFWFilePath;
 
-    GUID efiGUID = { 0x9042a9de, 0x23dc, 0x4a38, { 0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a } };
-    UNICODE_STRING efiVar;
-    unsigned int outVar[32];
-    ULONG outVarLen;
+    RtlInitUnicodeString(&NVTFWFilePathKey, L"NVTFWImageTianmaPath");
 
-    RtlInitUnicodeString(&efiVar, L"UEFIDisplayInfo");
-
-    outVarLen = sizeof(outVar);
-
-    ntstatus = ExGetFirmwareEnvironmentVariable(&efiVar, &efiGUID, &outVar, &outVarLen, NULL);
-    if (NT_SUCCESS(ntstatus)) {
-        if(outVar[10] == 0x25) {
-            RtlInitUnicodeString(&NVTFWFilePathKey, L"NVTFWImageHuaxingPath");
-        }
-        else {
-            RtlInitUnicodeString(&NVTFWFilePathKey, L"NVTFWImageTianmaPath");
-        }
-    }
-    else
-        RtlInitUnicodeString(&NVTFWFilePathKey, L"NVTFWImageHuaxingPath");
-
-    PCHAR buffer = (PCHAR)ExAllocatePoolWithTag(
-        NonPagedPool,
+    PCHAR buffer = (PCHAR)ExAllocatePool2(
+        POOL_FLAG_NON_PAGED,
         FWBUFFER_SIZE,
         TOUCH_POOL_TAG
     );
@@ -260,7 +212,7 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
 
     ntFWPath.Length = 0;
     ntFWPath.MaximumLength = 256 * sizeof(WCHAR);
-    ntFWPath.Buffer = ExAllocatePoolWithTag(NonPagedPool, ntFWPath.MaximumLength, TOUCH_POOL_TAG);
+    ntFWPath.Buffer = ExAllocatePool2(POOL_FLAG_NON_PAGED, ntFWPath.MaximumLength, TOUCH_POOL_TAG);
 
     RtlAppendUnicodeToString(&ntFWPath, L"\\DosDevices\\");
     RtlAppendUnicodeStringToString(&ntFWPath, &uniName);
@@ -297,7 +249,7 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
         Trace(
             TRACE_LEVEL_INFORMATION,
             TRACE_INTERRUPT,
-            "Found: novatek_nt36523_fw.bin");
+            "Found: novatek_nt36532e_fw.bin");
 
         byteOffset.QuadPart = 0;
         ntstatus = ZwReadFile(handle, NULL, NULL, NULL, &ioStatusBlock,
@@ -362,8 +314,8 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
         ovly_info, ilm_dlm_num, ovly_sec_num, info_sec_num, partition);
 
     /* allocated memory for header info */
-    bin_map = (struct nvt_ts_bin_map*)(PUCHAR)ExAllocatePoolWithTag(
-        NonPagedPool,
+    bin_map = (struct nvt_ts_bin_map*)(PUCHAR)ExAllocatePool2(
+        POOL_FLAG_NON_PAGED,
         (partition + 1) * sizeof(struct nvt_ts_bin_map),
         TOUCH_POOL_TAG
     );
@@ -452,8 +404,8 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
     //nvt_bin_header_parser end
 
     //nvt_download_init
-    fwbuf = (PUCHAR)ExAllocatePoolWithTag(
-        NonPagedPool,
+    fwbuf = (PUCHAR)ExAllocatePool2(
+        POOL_FLAG_NON_PAGED,
         NVT_TRANSFER_LEN + 2,
         TOUCH_POOL_TAG
     );
@@ -473,7 +425,7 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
         DLM_LENGTH_ADDR, bin_map[1].size,
         G_DLM_CHECKSUM_ADDR, bin_map[1].crc, SpbContext);
 
-    nt36xxx_write_addr(SpbContext, TX_AUTO_COPY_EN, 0x69);
+    nt36xxx_write_addr(SpbContext, TX_AUTO_COPY_EN, 0x56);
 
     //nvt_write_firmware
     list = 0;//unsigned int list = 0;
@@ -547,13 +499,14 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
         }
     }
 
-    nvt_bld_crc_enable(SpbContext);
-
     nvt_fw_crc_enable(SpbContext);
 
     nvt_boot_ready(SpbContext);
     
-    disable_pen_input_device(SpbContext, FALSE);
+    //enable idle baseline update
+    nvt_set_custom_cmd(SpbContext, 0x19, 0x00);
+    //enter doze mode
+    nvt_set_custom_cmd(SpbContext, 0x01, 0x02);
     
     ExFreePoolWithTag((PVOID)buffer, TOUCH_POOL_TAG);
     ExFreePoolWithTag((PVOID)bin_map, TOUCH_POOL_TAG);

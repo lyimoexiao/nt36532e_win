@@ -199,9 +199,9 @@ Return Value:
 {
 	FT5X_CONTROLLER_CONTEXT* context;
 	NTSTATUS status;
-	
-	context = ExAllocatePoolWithTag(
-		NonPagedPoolNx,
+
+	context = ExAllocatePool2(
+		POOL_FLAG_NON_PAGED,
 		sizeof(FT5X_CONTROLLER_CONTEXT),
 		TOUCH_POOL_TAG);
 
@@ -245,6 +245,21 @@ Return Value:
 
 	}
 
+	context->EventBuffer = ExAllocatePool2(
+		POOL_FLAG_NON_PAGED,
+		1024,
+		TOUCH_POOL_TAG);
+	if (NULL == context->EventBuffer)
+	{
+		Trace(
+			TRACE_LEVEL_ERROR,
+			TRACE_INIT,
+			"Could not allocate event buffer!");
+
+		status = STATUS_UNSUCCESSFUL;
+		goto exit;
+	}
+
 	*ControllerContext = context;
 
 exit:
@@ -277,6 +292,7 @@ Return Value:
 
 	if (controller != NULL)
 	{
+		ExFreePoolWithTag(controller->EventBuffer, TOUCH_POOL_TAG);
 
 		if (controller->ControllerLock != NULL)
 		{

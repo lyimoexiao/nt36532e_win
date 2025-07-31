@@ -69,6 +69,7 @@ Ft5xConfigureFunctions(
 
     nt36xxx_eng_reset(SpbContext);
 
+    //todo not needed?
     if (nt36xxx_bootloader_reset(SpbContext)) {
         Trace(
             TRACE_LEVEL_ERROR,
@@ -136,10 +137,14 @@ Return Value:
     //enable TchTranslateToDisplayCoordinates in report.c
 
     unsigned char input_id = 0;
-    unsigned char point[79];
+    unsigned char *point = controller->EventBuffer;
+    unsigned char fw_state[7];
     unsigned int ppos = 0;
     int i = 0;
+    int finger_cnt = 0;
+    BOOLEAN crashed = TRUE;
     
+#if 0
     unsigned char pen_format_id = 0;
     unsigned short pen_x = 0;
     unsigned short pen_y = 0;
@@ -148,10 +153,15 @@ Return Value:
     char pen_tilt_x = 0;
     char pen_tilt_y = 0;
     unsigned char pen_btn1 = 0;
+#endif
 
-    unsigned short max_x = 1600, max_y = 2560;
+    unsigned short max_x = 30480, max_y = 20320;
 
-    status = SpbReadDataSynchronously(SpbContext, 0, point, sizeof(point), TRUE);
+    WdfWaitLockAcquire(controller->ControllerLock, NULL);
+
+    nt36xxx_set_page(SpbContext, 0x117700);
+
+    status = SpbReadDataSynchronously(SpbContext, 0, point, 0x40 + 760, TRUE);
 
     if (!NT_SUCCESS(status))
     {
@@ -164,34 +174,41 @@ Return Value:
         goto exit;
     }
 
-    for (i = 0; i < TOUCH_MAX_FINGER_NUM; i++) {
-        ppos = 6 * i;
-        input_id = point[ppos + 0] >> 3;
-        if ((input_id == 0) || (input_id > TOUCH_MAX_FINGER_NUM))
-            continue;
+    nt36xxx_set_page(SpbContext, EVENT_BUF_ADDR);
 
-        if (((point[ppos] & 0x07) == 0x01) ||
-            ((point[ppos] & 0x07) == 0x02)) {
-            obj->x = (point[ppos + 1] << 4) +
-                (point[ppos + 3] >> 4);
-            obj->y = (point[ppos + 2] << 4) +
-                (point[ppos + 3] & 0xf);
+    SpbReadDataSynchronously(SpbContext, 0, fw_state, sizeof(fw_state), TRUE);
+
+    for (i = 0; i < 7; i++) {
+        if ((fw_state[i] != 0xFD) && (fw_state[i] != 0xFE)) {
+            crashed = FALSE;
+            break;
+        }
+    }
+
+    if (crashed) {
+        //Will happen on current Pad 6S Pro fw when palm is detected...
+        Trace(
+            TRACE_LEVEL_ERROR,
+            TRACE_INTERRUPT,
+            "FW crash detected! Restaring MCU...");
+        NVTLoadFirmwareFile(controller->FxDevice, SpbContext);
+        goto exit;
+    }
+
+    for (i = 0; i < TOUCH_MAX_FINGER_NUM; i++) {
+        ppos = 0x40 + 0x4c * i;
+        input_id = (unsigned char)i;
+        if (point[ppos] & 0x07) {
+            obj->x = (point[ppos + 9] << 8) + (point[ppos + 8]);
+            obj->y = (point[ppos + 11] << 8) + (point[ppos + 10]);
             if ((obj->x > max_x) ||
                 (obj->y > max_y))
                 continue;
 
-            obj->tm = point[ppos + 4];
-            if (obj->tm == 0)
-                obj->tm = 1;
+            obj->tm = (point[ppos + 25] << 8) + (point[ppos + 24]);
+            obj->z = (point[ppos + 61] << 8) + (point[ppos + 60]);
 
-            obj->z = point[ppos + 5];
-            // if (i < 2) {
-            // 	obj->z += point[i + 63] << 8;
-            // 	if (obj->z > TOUCH_MAX_PRESSURE)
-            // 		obj->z = TOUCH_MAX_PRESSURE;
-            // }
-
-            Data->States[input_id-1] = OBJECT_STATE_FINGER_PRESENT_WITH_ACCURATE_POS;
+            Data->States[input_id] = OBJECT_STATE_FINGER_PRESENT_WITH_ACCURATE_POS;
 
             Trace(
                 TRACE_LEVEL_ERROR,
@@ -199,12 +216,18 @@ Return Value:
                 "TOUCH x: %d, y:%d",
                 obj->x, obj->y);
 
-            Data->Positions[input_id-1].X = obj->x;
-            Data->Positions[input_id-1].Y = obj->y;
+            Data->Positions[input_id].X = obj->x;
+            Data->Positions[input_id].Y = obj->y;
             //printf("x:%d y:%d point:%d\n", (int)obj->x, (int)obj->y, finger_cnt);
+
+            finger_cnt++;
         }
     }
+
+    if (!finger_cnt)
+        nvt_set_custom_cmd(SpbContext, 0x01, 0x02);
     
+#if 0
     pen_format_id = point[65];
     if (pen_format_id != 0xFF) {
         if (pen_format_id == 0x01) {
@@ -240,8 +263,10 @@ Return Value:
             Data->PenBarrelSwitch = pen_btn1;
         }
     }
+#endif
 
 exit:
+    WdfWaitLockRelease(controller->ControllerLock);
     return status;
 }
 

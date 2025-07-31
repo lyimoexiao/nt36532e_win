@@ -44,17 +44,28 @@
 #define SPI_WRITE_MASK(a)	(a | 0x80)
 #define SPI_READ_MASK(a)	(a & 0x7F)
 
-#define ENG_RST_ADDR 0x7FFF80
-#define SWRST_N8_ADDR 0x03F0FE		//novatek,swrst-n8-addr
-#define SPI_RD_FAST_ADDR 0x03F310	//novatek,spi-rd-fast-addr
+#define ENG_RST_ADDR 0x7FFF80       //0x1FFF80?
+#define SWRST_N8_ADDR 0x1FB43E
 
-/* Global pages */
-#define NT36XXX_PAGE_CHIP_INFO	0x3F004
-#define NT36XXX_PAGE_CRC	    0x3F135
+#define NT36XXX_PAGE_CHIP_INFO	0x1FB104
+#define NT36XXX_PAGE_CRC	    0x1FB535
+
+//NT36532E memory map
+#define EVENT_BUF_ADDR 0x11C400
+/* Phase 2 Host Download */
+#define BOOT_RDY_ADDR 0x1FB50D
+#define TX_AUTO_COPY_EN 0x1FC925
+/* BLD CRC */
+#define ILM_LENGTH_ADDR 0x1FB518
+#define DLM_LENGTH_ADDR 0x1FB530
+#define ILM_DES_ADDR 0x1FB528
+#define DLM_DES_ADDR 0x1FB52C
+#define G_ILM_CHECKSUM_ADDR 0x1FB500
+#define G_DLM_CHECKSUM_ADDR 0x1FB504
 
 #define NVT_TRANSFER_LEN (63 * 1024)
 
-#define FWBUFFER_SIZE 0x30000
+#define FWBUFFER_SIZE 0x3C000
 
 enum nt36xxx_cmds {
     NT36XXX_CMD_ENTER_SLEEP = 0x11,
@@ -87,3 +98,5 @@ int nt36xxx_bootloader_reset(IN SPB_CONTEXT* SpbContext);
 int nt36xxx_eng_reset(IN SPB_CONTEXT* SpbContext);
 
 int nt36xxx_set_page(IN SPB_CONTEXT* SpbContext, IN unsigned int pageaddr);
+
+void nvt_set_custom_cmd(SPB_CONTEXT* SpbContext, unsigned char cmd, unsigned short value);
