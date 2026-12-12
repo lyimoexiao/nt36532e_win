@@ -27,6 +27,20 @@ contact and sets `CalApplied=1`. Calibration is optional and the WinPE
 registry is temporary. Check the crosshair result and actual touch on
 the device before reusing a mapping.
 
+Version 22.39.10.254 includes the 20-row half-swap measured on the
+muyu Tianma panel. It uses identity Q16 coefficients. Remove `CalMatrix`
+from the service parameters before driver startup to run the five-point
+test again. A malformed map is ignored. The timer waits 1 ms during
+contact and 8 ms when idle, with a longer delay after repeated errors.
+
+Tracking prioritizes strong clusters, matches the closest pairs first
+and reserves released IDs for the lift report. A weaker cluster can
+continue an existing contact for two frames. An established contact can
+survive a single blank frame. The driver restores the last delivered HID
+cache when a report fails. `ActiveUs` measures the average active poll
+interval. `BadFrames`, `WeakFrames`, `Bridged` and `ReportErrors` track
+read failures, weak matches, recovered gaps and reporting errors.
+
 For a test build, use KMDF 1.33 headers, libraries and version macros
 consistently. The minimum version in the driver must be 33. The THP6 PE
 monitor reads `HKLM\SYSTEM\CurrentControlSet\Services\nt36xxx\Parameters`.

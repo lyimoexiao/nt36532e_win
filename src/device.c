@@ -127,9 +127,31 @@ VOID MuyuPollTouch(WDFTIMER Timer)
         MuyuRecord(L"Stage", 13);
     }
     FT5X_CONTROLLER_CONTEXT *controller = context->TouchContext;
+    ULONG64 counter;
+    ULONGLONG now = KeQueryInterruptTimePrecise(&counter);
+    controller->Polls++;
+    if (controller->ContactDown && controller->LastContact) {
+        controller->ActiveTime += now - controller->LastContact;
+        controller->ActiveIntervals++;
+    }
+    controller->LastContact = controller->ContactDown ? now : 0;
+    if (!controller->InvalidFrames && !NT_SUCCESS(status) && status != STATUS_NO_DATA_DETECTED)
+        controller->ReportErrors++;
+    if (now - controller->LastStats >= 30000000ULL) {
+        controller->LastStats = now;
+        MuyuRecord(L"Polls", controller->Polls);
+        MuyuRecord(L"BadFrames", controller->BadFrames);
+        MuyuRecord(L"ReportErrors", controller->ReportErrors);
+        MuyuRecord(L"Bridged", controller->Matrix.bridged);
+        MuyuRecord(L"WeakFrames", controller->Matrix.continued);
+        MuyuRecord(L"ActiveUs", controller->ActiveIntervals ?
+            (ULONG)(controller->ActiveTime / controller->ActiveIntervals / 10) : 0);
+    }
+    ULONG delay = controller->InvalidFrames >= 3 ? 80 :
+        controller->ContactDown || controller->InvalidFrames || NT_SUCCESS(status) ? 1 : 8;
     WdfWaitLockAcquire(controller->ControllerLock, NULL);
     if (InterlockedCompareExchange(&context->PollEnabled, 0, 0))
-        WdfTimerStart(Timer, WDF_REL_TIMEOUT_IN_MS((NT_SUCCESS(status) || status == STATUS_NO_DATA_DETECTED) ? 16 : 80));
+        WdfTimerStart(Timer, WDF_REL_TIMEOUT_IN_MS(delay));
     WdfWaitLockRelease(controller->ControllerLock);
 }
 
@@ -193,6 +215,11 @@ Return Value:
     MuyuRecord(L"Error", status);
     if (NT_SUCCESS(status)) {
         devContext->PollRecorded = FALSE;
+        FT5X_CONTROLLER_CONTEXT *controller = devContext->TouchContext;
+        controller->LastContact = 0;
+        controller->ContactDown = FALSE;
+        controller->InvalidFrames = 0;
+        RtlZeroMemory(controller->Matrix.slots, sizeof(controller->Matrix.slots));
         MuyuRecord(L"CalibrationVersion", 1);
         MuyuRecord(L"Stage", 12);
         InterlockedExchange(&devContext->PollEnabled, 1);

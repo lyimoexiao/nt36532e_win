@@ -64,7 +64,7 @@ static NTSTATUS MuyuReadFrame(FT5X_CONTROLLER_CONTEXT *controller, SPB_CONTEXT *
     return status;
 }
 
-static void MuyuBeginContact(FT5X_CONTROLLER_CONTEXT *controller)
+static void MuyuBeginContact(FT5X_CONTROLLER_CONTEXT *controller, int startup)
 {
     WDFKEY key;
     UNICODE_STRING request = RTL_CONSTANT_STRING(L"CalTarget");
@@ -84,9 +84,10 @@ static void MuyuBeginContact(FT5X_CONTROLLER_CONTEXT *controller)
         type == REG_BINARY && size == sizeof(calibration) && MuyuValidCalibration(&calibration)) {
         controller->Matrix.calibration = calibration;
         RtlZeroMemory(controller->Matrix.slots, sizeof(controller->Matrix.slots));
-        MuyuDecode(&controller->Matrix, controller->EventBuffer, MUYU_FRAME_BYTES);
+        if (!startup)
+            MuyuDecode(&controller->Matrix, controller->EventBuffer, MUYU_FRAME_BYTES);
         MuyuRecord(L"CalApplied", 1);
-    } else if (NT_SUCCESS(WdfRegistryQueryULong(key, &request, &target)) && target >= 1 && target <= 5) {
+    } else if (!startup && NT_SUCCESS(WdfRegistryQueryULong(key, &request, &target)) && target >= 1 && target <= 5) {
         controller->CalTarget = target;
     }
     WdfRegistryClose(key);
@@ -103,7 +104,7 @@ static void MuyuSampleContact(FT5X_CONTROLLER_CONTEXT *controller)
         }
     }
     if (count && !controller->ContactDown)
-        MuyuBeginContact(controller);
+        MuyuBeginContact(controller, 0);
     controller->ContactDown = count != 0;
     if (!controller->CalTarget)
         return;
@@ -175,8 +176,11 @@ Ft5xConfigureFunctions(
     }
     if (NT_SUCCESS(status) || status == STATUS_DEVICE_PROTOCOL_ERROR)
         MuyuRecord(L"Header", *(UNALIGNED ULONG *)controller->EventBuffer);
-    if (NT_SUCCESS(status))
+    if (NT_SUCCESS(status)) {
+        MuyuRecord(L"CalApplied", controller->Matrix.calibration.version != 0);
+        MuyuBeginContact(controller, 1);
         MuyuRecord(L"Stage", 10);
+    }
     return status;
 #else
     unsigned char dataBuffer[7] = {0};
@@ -257,11 +261,14 @@ Return Value:
                 Data->Positions[slot].Y = contact->vertical;
             }
         }
-    } else if (controller->InvalidFrames < 3 && ++controller->InvalidFrames == 3) {
-        RtlZeroMemory(controller->Matrix.slots, sizeof(controller->Matrix.slots));
-        controller->ContactDown = FALSE;
-        controller->CalTarget = 0;
-        status = STATUS_SUCCESS;
+    } else {
+        controller->BadFrames++;
+        if (controller->InvalidFrames < 3 && ++controller->InvalidFrames == 3) {
+            RtlZeroMemory(controller->Matrix.slots, sizeof(controller->Matrix.slots));
+            controller->ContactDown = FALSE;
+            controller->CalTarget = 0;
+            status = STATUS_SUCCESS;
+        }
     }
     WdfWaitLockRelease(controller->ControllerLock);
     return status;

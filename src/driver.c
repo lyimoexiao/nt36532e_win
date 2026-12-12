@@ -312,6 +312,7 @@ Return Value:
     WDF_TIMER_CONFIG timerConfig;
     WDF_TIMER_CONFIG_INIT(&timerConfig, MuyuPollTouch);
     timerConfig.AutomaticSerialization = FALSE;
+    timerConfig.UseHighResolutionTimer = TRUE;
     WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
     attributes.ParentObject = fxDevice;
     attributes.ExecutionLevel = WdfExecutionLevelPassive;

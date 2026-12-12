@@ -194,6 +194,13 @@ typedef struct _FT5X_CONTROLLER_CONTEXT
 	ULONG CalSumX;
 	ULONG CalSumY;
 	BOOLEAN ContactDown;
+	ULONG Polls;
+	ULONG BadFrames;
+	ULONG ReportErrors;
+	ULONG ActiveIntervals;
+	ULONGLONG ActiveTime;
+	ULONGLONG LastContact;
+	ULONGLONG LastStats;
 #endif
 
 	//

@@ -355,6 +355,9 @@ Return Value:
 	int fingersToReport = 0;
 	USHORT SctatchX = 0, ScratchY = 0;
 	BOOLEAN HasPen = FALSE;
+#ifdef MUYU_THP
+	OBJECT_CACHE previous = ReportContext->Cache;
+#endif
 
 	//
 	// Process the new touch data by updating our cached state
@@ -487,6 +490,9 @@ Return Value:
 	status = TchSendReport(ReportContext->PingPongQueue, &HidReport);
 	if (!NT_SUCCESS(status))
 	{
+#ifdef MUYU_THP
+		ReportContext->Cache = previous;
+#endif
 		Trace(
 			TRACE_LEVEL_ERROR,
 			TRACE_REPORTING,
