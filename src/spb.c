@@ -109,7 +109,8 @@ SpbDoWriteDataSynchronously(
     //
     // Address is followed by the data payload
     //
-    RtlCopyMemory((buffer + sizeof(Address)), Data, length - sizeof(Address));
+    if (Length)
+        RtlCopyMemory((buffer + sizeof(Address)), Data, Length);
 
 #if I2C_VERBOSE_LOGGING
     DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "I2CWRITE: LENGTH=%d", length);
@@ -121,13 +122,19 @@ SpbDoWriteDataSynchronously(
     DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "\n");
 #endif
 
+    WDF_REQUEST_SEND_OPTIONS options;
+    WDF_REQUEST_SEND_OPTIONS_INIT(&options, WDF_REQUEST_SEND_OPTION_TIMEOUT);
+    WDF_REQUEST_SEND_OPTIONS_SET_TIMEOUT(&options, WDF_REL_TIMEOUT_IN_MS(500));
+    ULONG_PTR written = 0;
     status = WdfIoTargetSendWriteSynchronously(
         SpbContext->SpbIoTarget,
         NULL,
         &memoryDescriptor,
         NULL,
-        NULL,
-        NULL);
+        &options,
+        &written);
+    if (NT_SUCCESS(status) && written != length)
+        status = STATUS_DEVICE_DATA_ERROR;
 
     if (!NT_SUCCESS(status))
     {
@@ -292,13 +299,18 @@ SpbReadDataSynchronously(
     }
 
 
+    WDF_REQUEST_SEND_OPTIONS options;
+    WDF_REQUEST_SEND_OPTIONS_INIT(&options, WDF_REQUEST_SEND_OPTION_TIMEOUT);
+    WDF_REQUEST_SEND_OPTIONS_SET_TIMEOUT(&options, WDF_REL_TIMEOUT_IN_MS(500));
     status = WdfIoTargetSendReadSynchronously(
         SpbContext->SpbIoTarget,
         NULL,
         &memoryDescriptor,
         NULL,
-        NULL,
+        &options,
         &bytesRead);
+    if (NT_SUCCESS(status) && bytesRead != Length)
+        status = STATUS_DEVICE_DATA_ERROR;
 
     if (!NT_SUCCESS(status) ||
         bytesRead != Length)
@@ -373,16 +385,24 @@ SpbTargetDeinitialize(
     if (SpbContext->SpbLock != NULL)
     {
         WdfObjectDelete(SpbContext->SpbLock);
+        SpbContext->SpbLock = NULL;
     }
 
     if (SpbContext->ReadMemory != NULL)
     {
         WdfObjectDelete(SpbContext->ReadMemory);
+        SpbContext->ReadMemory = NULL;
     }
 
     if (SpbContext->WriteMemory != NULL)
     {
         WdfObjectDelete(SpbContext->WriteMemory);
+        SpbContext->WriteMemory = NULL;
+    }
+    if (SpbContext->SpbIoTarget != NULL)
+    {
+        WdfObjectDelete(SpbContext->SpbIoTarget);
+        SpbContext->SpbIoTarget = NULL;
     }
 }
 
@@ -432,7 +452,7 @@ SpbTargetInitialize(
             "Error creating IoTarget object - 0x%08lX",
             status);
 
-        WdfObjectDelete(SpbContext->SpbIoTarget);
+        SpbContext->SpbIoTarget = NULL;
         goto exit;
     }
 

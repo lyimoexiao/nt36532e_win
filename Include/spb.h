@@ -23,7 +23,11 @@
 #include <wdm.h>
 #include <wdf.h>
 
+#ifdef MUYU_THP
+#define DEFAULT_SPB_BUFFER_SIZE 5500
+#else
 #define DEFAULT_SPB_BUFFER_SIZE 64
+#endif
 
 //
 // SPB (I2C) context

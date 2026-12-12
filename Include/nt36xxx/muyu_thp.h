@@ -1,0 +1,110 @@
+#pragma once
+
+#define MUYU_FRAME_BYTES 5433
+#define MUYU_COLUMNS 60
+#define MUYU_ROWS 40
+#define MUYU_CELLS (MUYU_COLUMNS * MUYU_ROWS)
+#define MUYU_CONTACTS 10
+
+typedef struct {
+    int horizontal;
+    int vertical;
+    int active;
+} MUYU_POINT;
+
+typedef struct {
+    unsigned short pending[MUYU_CELLS];
+    unsigned short weights[MUYU_CELLS];
+    MUYU_POINT slots[MUYU_CONTACTS];
+} MUYU_MATRIX;
+
+static inline int MuyuValidHeader(const unsigned char *frame, unsigned length)
+{
+    if (length != MUYU_FRAME_BYTES || frame[256] != 0xa5 || frame[257] != 0x61)
+        return 0;
+    for (unsigned offset = 260; offset < 268; ++offset) {
+        if (offset == 262 || offset == 263)
+            continue;
+        if ((frame[offset] ^ frame[offset + 8]) != 255)
+            return 0;
+    }
+    return 1;
+}
+
+static inline int MuyuDecode(MUYU_MATRIX *matrix, const unsigned char *frame, unsigned length)
+{
+    if (!MuyuValidHeader(frame, length))
+        return 0;
+    MUYU_POINT contacts[MUYU_CONTACTS] = {0};
+    unsigned count = 0;
+    for (unsigned cell = 0; cell < MUYU_CELLS; ++cell) {
+        const unsigned char *sample = frame + 320 + cell * 2;
+        int level = (short)(sample[0] | (sample[1] << 8)) - 10000;
+        matrix->weights[cell] = level >= 120 ? (unsigned short)(level - 60) : 0;
+    }
+    for (unsigned seed = 0; seed < MUYU_CELLS && count < MUYU_CONTACTS; ++seed) {
+        if (matrix->weights[seed] < 220)
+            continue;
+        unsigned head = 0, tail = 1;
+        matrix->pending[0] = (unsigned short)seed;
+        long long total = 0, horizontal = 0, vertical = 0;
+        while (head < tail) {
+            unsigned cell = matrix->pending[head++];
+            int row = cell / MUYU_COLUMNS, column = cell % MUYU_COLUMNS;
+            int weight = matrix->weights[cell] & 0x7fff;
+            matrix->weights[cell] = 0;
+            total += weight;
+            horizontal += (2 * column + 1) * weight;
+            vertical += (2 * row + 1) * weight;
+            for (int scanRow = row - 1; scanRow <= row + 1; ++scanRow) {
+                if (scanRow < 0 || scanRow >= MUYU_ROWS)
+                    continue;
+                for (int scanColumn = column - 1; scanColumn <= column + 1; ++scanColumn) {
+                    if (scanColumn < 0 || scanColumn >= MUYU_COLUMNS)
+                        continue;
+                    unsigned next = scanRow * MUYU_COLUMNS + scanColumn;
+                    if (!matrix->weights[next] || (matrix->weights[next] & 0x8000))
+                        continue;
+                    matrix->weights[next] |= 0x8000;
+                    matrix->pending[tail++] = (unsigned short)next;
+                }
+            }
+        }
+        MUYU_POINT *contact = &contacts[count++];
+        contact->horizontal = (int)(horizontal * 3200 / (2 * MUYU_COLUMNS * total));
+        contact->vertical = 2136 - (int)(vertical * 2136 / (2 * MUYU_ROWS * total));
+        contact->active = 1;
+    }
+    for (unsigned slot = 0; slot < MUYU_CONTACTS; ++slot) {
+        MUYU_POINT *previous = &matrix->slots[slot];
+        if (!previous->active)
+            continue;
+        unsigned nearest = count;
+        int limit = 800 * 800;
+        for (unsigned index = 0; index < count; ++index) {
+            int deltaX = contacts[index].horizontal - previous->horizontal;
+            int deltaY = contacts[index].vertical - previous->vertical;
+            int distance = deltaX * deltaX + deltaY * deltaY;
+            if (contacts[index].active && distance < limit) {
+                limit = distance;
+                nearest = index;
+            }
+        }
+        previous->active = nearest < count;
+        if (previous->active) {
+            previous->horizontal = (previous->horizontal + 3 * contacts[nearest].horizontal) / 4;
+            previous->vertical = (previous->vertical + 3 * contacts[nearest].vertical) / 4;
+            contacts[nearest].active = 0;
+        }
+    }
+    unsigned freeSlot = 0;
+    for (unsigned index = 0; index < count; ++index) {
+        if (!contacts[index].active)
+            continue;
+        while (freeSlot < MUYU_CONTACTS && matrix->slots[freeSlot].active)
+            ++freeSlot;
+        if (freeSlot < MUYU_CONTACTS)
+            matrix->slots[freeSlot++] = contacts[index];
+    }
+    return 1;
+}

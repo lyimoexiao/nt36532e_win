@@ -247,7 +247,11 @@ Return Value:
 
 	context->EventBuffer = ExAllocatePool2(
 		POOL_FLAG_NON_PAGED,
+#ifdef MUYU_THP
+		MUYU_FRAME_BYTES,
+#else
 		1024,
+#endif
 		TOUCH_POOL_TAG);
 	if (NULL == context->EventBuffer)
 	{
@@ -256,6 +260,7 @@ Return Value:
 			TRACE_INIT,
 			"Could not allocate event buffer!");
 
+		TchFreeContext(context);
 		status = STATUS_UNSUCCESSFUL;
 		goto exit;
 	}
@@ -292,7 +297,8 @@ Return Value:
 
 	if (controller != NULL)
 	{
-		ExFreePoolWithTag(controller->EventBuffer, TOUCH_POOL_TAG);
+		if (controller->EventBuffer != NULL)
+			ExFreePoolWithTag(controller->EventBuffer, TOUCH_POOL_TAG);
 
 		if (controller->ControllerLock != NULL)
 		{

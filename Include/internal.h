@@ -66,6 +66,10 @@ typedef struct _DEVICE_EXTENSION
     // Interrupt servicing
     //
     WDFINTERRUPT InterruptObject;
+#ifdef MUYU_THP
+    WDFTIMER PollTimer;
+    volatile LONG PollEnabled;
+#endif
     BOOLEAN ServiceInterruptsAfterD0Entry;
     
     //

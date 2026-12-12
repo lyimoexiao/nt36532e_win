@@ -114,6 +114,31 @@ exit:
     return TRUE;
 }
 
+#ifdef MUYU_THP
+VOID MuyuPollTouch(WDFTIMER Timer)
+{
+    PDEVICE_EXTENSION context = GetDeviceContext((WDFDEVICE)WdfTimerGetParentObject(Timer));
+    if (!InterlockedCompareExchange(&context->PollEnabled, 0, 0))
+        return;
+    NTSTATUS status = Ft5xServiceInterrupts(context->TouchContext, &context->I2CContext, &context->ReportContext);
+    FT5X_CONTROLLER_CONTEXT *controller = context->TouchContext;
+    WdfWaitLockAcquire(controller->ControllerLock, NULL);
+    if (InterlockedCompareExchange(&context->PollEnabled, 0, 0))
+        WdfTimerStart(Timer, WDF_REL_TIMEOUT_IN_MS(NT_SUCCESS(status) ? 16 : 80));
+    WdfWaitLockRelease(controller->ControllerLock);
+}
+
+static VOID MuyuStopPoll(PDEVICE_EXTENSION context)
+{
+    if (InterlockedExchange(&context->PollEnabled, 0)) {
+        FT5X_CONTROLLER_CONTEXT *controller = context->TouchContext;
+        WdfWaitLockAcquire(controller->ControllerLock, NULL);
+        WdfWaitLockRelease(controller->ControllerLock);
+        WdfTimerStop(context->PollTimer, TRUE);
+    }
+}
+#endif
+
 NTSTATUS
 OnD0Entry(
     IN WDFDEVICE Device,
@@ -159,7 +184,14 @@ Return Value:
     //      ACPI until passive-level interrupt handling is added to the driver.
     //      Service chip in case we missed an edge during D3 or boot-up.
     //
+#ifdef MUYU_THP
+    if (NT_SUCCESS(status)) {
+        InterlockedExchange(&devContext->PollEnabled, 1);
+        WdfTimerStart(devContext->PollTimer, WDF_REL_TIMEOUT_IN_MS(16));
+    }
+#else
     devContext->ServiceInterruptsAfterD0Entry = TRUE;
+#endif
 
     //
     // Complete any pending Idle IRPs
@@ -201,6 +233,9 @@ Return Value:
 
     UNREFERENCED_PARAMETER(TargetState);
 
+#ifdef MUYU_THP
+    MuyuStopPoll(devContext);
+#endif
     status = TchStandbyDevice(devContext->TouchContext, &devContext->I2CContext, &devContext->ReportContext);
 
     if (!NT_SUCCESS(status))
@@ -423,6 +458,7 @@ OnPrepareHardware(
     //
     // Initialize Touch Power so the driver can issue power state changes
     //
+#ifndef MUYU_THP
     status = PowerInitialize(FxDevice);
 
     if (!NT_SUCCESS(status))
@@ -435,6 +471,7 @@ OnPrepareHardware(
 
         goto exit;
     }
+#endif
 
     //
     // Get screen properties and populate context
@@ -478,6 +515,9 @@ OnPrepareHardware(
     //
     // Configure the timer for continuous simulation on synaptics hardware that doesn't support it
     //
+#ifdef MUYU_THP
+    devContext->ReportContext.Props.TouchHardwareLacksContinuousReporting = FALSE;
+#else
     status = ReportConfigureContinuousSimulationTimer(devContext->FxDevice);
 
     if (!NT_SUCCESS(status))
@@ -490,6 +530,7 @@ OnPrepareHardware(
 
         goto exit;
     }
+#endif
 
     //
     // Start the controller
@@ -507,6 +548,7 @@ OnPrepareHardware(
         goto exit;
     }
 
+#ifndef MUYU_THP
     status = PoRegisterPowerSettingCallback(
         NULL,
         &GUID_ACDC_POWER_SOURCE,
@@ -544,6 +586,7 @@ OnPrepareHardware(
 
         goto exit;
     }
+#endif
 
 exit:
 
@@ -582,9 +625,14 @@ OnReleaseHardware(
 
     devContext = GetDeviceContext(FxDevice);
 
-    status = PoUnregisterPowerSettingCallback(
-        devContext->PoFxPowerSettingCallbackHandle1
-    );
+#ifdef MUYU_THP
+    MuyuStopPoll(devContext);
+#endif
+    status = STATUS_SUCCESS;
+    if (devContext->PoFxPowerSettingCallbackHandle1) {
+        status = PoUnregisterPowerSettingCallback(devContext->PoFxPowerSettingCallbackHandle1);
+        devContext->PoFxPowerSettingCallbackHandle1 = NULL;
+    }
 
     if (!NT_SUCCESS(status))
     {
@@ -595,9 +643,10 @@ OnReleaseHardware(
             status);
     }
 
-    status = PoUnregisterPowerSettingCallback(
-        devContext->PoFxPowerSettingCallbackHandle2
-    );
+    if (devContext->PoFxPowerSettingCallbackHandle2) {
+        status = PoUnregisterPowerSettingCallback(devContext->PoFxPowerSettingCallbackHandle2);
+        devContext->PoFxPowerSettingCallbackHandle2 = NULL;
+    }
 
     if (!NT_SUCCESS(status))
     {
@@ -608,7 +657,8 @@ OnReleaseHardware(
             status);
     }
 
-    status = TchStopDevice(devContext->TouchContext, &devContext->I2CContext);
+    if (devContext->TouchContext)
+        status = TchStopDevice(devContext->TouchContext, &devContext->I2CContext);
 
     if (!NT_SUCCESS(status))
     {
@@ -620,6 +670,7 @@ OnReleaseHardware(
     }
 
     status = TchFreeContext(devContext->TouchContext);
+    devContext->TouchContext = NULL;
 
     if (!NT_SUCCESS(status))
     {

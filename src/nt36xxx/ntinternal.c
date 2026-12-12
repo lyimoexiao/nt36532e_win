@@ -51,6 +51,18 @@ Ft5xChangePage(
       return STATUS_SUCCESS;
 }
 
+#ifdef MUYU_THP
+static NTSTATUS MuyuReadFrame(FT5X_CONTROLLER_CONTEXT *controller, SPB_CONTEXT *bus)
+{
+    NTSTATUS status = nt36xxx_set_page(bus, EVENT_BUF_ADDR);
+    if (NT_SUCCESS(status))
+        status = SpbReadDataSynchronously(bus, 0, controller->EventBuffer, MUYU_FRAME_BYTES, TRUE);
+    if (NT_SUCCESS(status) && !MuyuValidHeader(controller->EventBuffer, MUYU_FRAME_BYTES))
+        status = STATUS_DEVICE_PROTOCOL_ERROR;
+    return status;
+}
+#endif
+
 NTSTATUS
 Ft5xConfigureFunctions(
       IN FT5X_CONTROLLER_CONTEXT* ControllerContext,
@@ -62,11 +74,41 @@ Ft5xConfigureFunctions(
     
     LARGE_INTEGER delay = { 0 };
 
-    unsigned char dataBuffer[7] = { 0, 0, 0, 0, 0, 0, 0 };
-    
     delay.QuadPart = RELATIVE(MILLISECONDS(10));
     KeDelayExecutionThread(KernelMode, TRUE, &delay);
 
+#ifdef MUYU_THP
+    NTSTATUS status = nt36xxx_eng_reset(SpbContext);
+    if (!NT_SUCCESS(status))
+        return status;
+    for (unsigned attempt = 0; attempt < 3; ++attempt) {
+        unsigned char identity[10] = {0};
+        status = nt36xxx_bootloader_reset(SpbContext);
+        if (NT_SUCCESS(status))
+            status = nt36xxx_set_page(SpbContext, NT36XXX_PAGE_CHIP_INFO);
+        if (NT_SUCCESS(status))
+            status = SpbReadDataSynchronously(SpbContext, 0, identity, sizeof(identity), TRUE);
+        if (!NT_SUCCESS(status))
+            continue;
+        if (identity[4] == 0x0e && identity[7] == 0x32 && identity[8] == 0x65 && identity[9] == 0x03)
+            break;
+        status = STATUS_DEVICE_HARDWARE_ERROR;
+    }
+    if (!NT_SUCCESS(status))
+        return status;
+    status = NVTLoadFirmwareFile(controller->FxDevice, SpbContext);
+    if (!NT_SUCCESS(status))
+        return status;
+    delay.QuadPart = RELATIVE(MILLISECONDS(25));
+    for (unsigned attempt = 0; attempt < 20; ++attempt) {
+        KeDelayExecutionThread(KernelMode, FALSE, &delay);
+        status = MuyuReadFrame(controller, SpbContext);
+        if (status != STATUS_DEVICE_PROTOCOL_ERROR)
+            break;
+    }
+    return status;
+#else
+    unsigned char dataBuffer[7] = {0};
     nt36xxx_eng_reset(SpbContext);
 
     //todo not needed?
@@ -88,6 +130,7 @@ Ft5xConfigureFunctions(
         dataBuffer[0], dataBuffer[1], dataBuffer[2], dataBuffer[3], dataBuffer[4], dataBuffer[5], dataBuffer[6]);
 
     return NVTLoadFirmwareFile(controller->FxDevice, SpbContext);
+#endif
 }
 
 struct nt36xxx_abs_object {
@@ -129,6 +172,26 @@ Return Value:
     FT5X_CONTROLLER_CONTEXT* controller;
     controller = (FT5X_CONTROLLER_CONTEXT*)ControllerContext;
 
+#ifdef MUYU_THP
+    WdfWaitLockAcquire(controller->ControllerLock, NULL);
+    status = MuyuReadFrame(controller, SpbContext);
+    if (NT_SUCCESS(status) && MuyuDecode(&controller->Matrix, controller->EventBuffer, MUYU_FRAME_BYTES)) {
+        controller->InvalidFrames = 0;
+        for (unsigned slot = 0; slot < MUYU_CONTACTS; ++slot) {
+            MUYU_POINT *contact = &controller->Matrix.slots[slot];
+            if (contact->active) {
+                Data->States[slot] = OBJECT_STATE_FINGER_PRESENT_WITH_ACCURATE_POS;
+                Data->Positions[slot].X = contact->horizontal;
+                Data->Positions[slot].Y = contact->vertical;
+            }
+        }
+    } else if (controller->InvalidFrames < 3 && ++controller->InvalidFrames == 3) {
+        RtlZeroMemory(controller->Matrix.slots, sizeof(controller->Matrix.slots));
+        status = STATUS_SUCCESS;
+    }
+    WdfWaitLockRelease(controller->ControllerLock);
+    return status;
+#else
     struct nt36xxx_abs_object objd = { 0, 0, 0, 0 };
     struct nt36xxx_abs_object* obj = &objd;
 
@@ -266,6 +329,7 @@ Return Value:
 exit:
     WdfWaitLockRelease(controller->ControllerLock);
     return status;
+#endif
 }
 
 NTSTATUS
@@ -327,11 +391,7 @@ Ft5xServiceInterrupts(
       IN PREPORT_CONTEXT ReportContext
 )
 {
-      NTSTATUS status = STATUS_SUCCESS;
-
-      TchServiceObjectInterrupts(ControllerContext, SpbContext, ReportContext);
-
-      return status;
+      return TchServiceObjectInterrupts(ControllerContext, SpbContext, ReportContext);
 }
 
 NTSTATUS

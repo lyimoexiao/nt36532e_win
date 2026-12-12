@@ -28,6 +28,9 @@
 #include <Cross Platform Shim/bitops.h>
 #include <Cross Platform Shim/hweight.h>
 #include <report.h>
+#ifdef MUYU_THP
+#include <nt36xxx/muyu_thp.h>
+#endif
 
 // Ignore warning C4152: nonstandard extension, function/data pointer conversion in expression
 #pragma warning (disable : 4152)
@@ -183,6 +186,10 @@ typedef struct _FT5X_CONTROLLER_CONTEXT
 {
 	WDFDEVICE FxDevice;
 	WDFWAITLOCK ControllerLock;
+#ifdef MUYU_THP
+	MUYU_MATRIX Matrix;
+	ULONG InvalidFrames;
+#endif
 
 	//
 	// Power state

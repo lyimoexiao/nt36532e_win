@@ -63,7 +63,11 @@
 #define G_ILM_CHECKSUM_ADDR 0x1FB500
 #define G_DLM_CHECKSUM_ADDR 0x1FB504
 
+#ifdef MUYU_THP
+#define NVT_TRANSFER_LEN 4096
+#else
 #define NVT_TRANSFER_LEN (63 * 1024)
+#endif
 
 #define FWBUFFER_SIZE 0x3C000
 
@@ -99,4 +103,4 @@ int nt36xxx_eng_reset(IN SPB_CONTEXT* SpbContext);
 
 int nt36xxx_set_page(IN SPB_CONTEXT* SpbContext, IN unsigned int pageaddr);
 
-void nvt_set_custom_cmd(SPB_CONTEXT* SpbContext, unsigned char cmd, unsigned short value);
+NTSTATUS nvt_set_custom_cmd(SPB_CONTEXT* SpbContext, unsigned char cmd, unsigned short value);

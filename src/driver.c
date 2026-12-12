@@ -129,7 +129,9 @@ Return Value:
     WDF_OBJECT_ATTRIBUTES attributes;
     PDEVICE_EXTENSION devContext;
     WDFDEVICE fxDevice;
+#ifndef MUYU_THP
     WDF_INTERRUPT_CONFIG interruptConfig;
+#endif
     WDF_PNPPOWER_EVENT_CALLBACKS pnpPowerCallbacks;
     WDF_IO_QUEUE_CONFIG queueConfig;
     NTSTATUS status;
@@ -263,9 +265,15 @@ Return Value:
         goto exit;
     }
 
-    //
-    // Create an interrupt object for hardware notifications
-    //
+#ifdef MUYU_THP
+    WDF_TIMER_CONFIG timerConfig;
+    WDF_TIMER_CONFIG_INIT(&timerConfig, MuyuPollTouch);
+    timerConfig.AutomaticSerialization = FALSE;
+    WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
+    attributes.ParentObject = fxDevice;
+    attributes.ExecutionLevel = WdfExecutionLevelPassive;
+    status = WdfTimerCreate(&timerConfig, &attributes, &devContext->PollTimer);
+#else
     WDF_INTERRUPT_CONFIG_INIT(
         &interruptConfig,
         OnInterruptIsr,
@@ -288,6 +296,7 @@ Return Value:
 
         goto exit;
     }
+#endif
 
 exit:
 

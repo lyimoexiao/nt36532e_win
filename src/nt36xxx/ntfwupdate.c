@@ -139,7 +139,7 @@ void nvt_boot_ready(SPB_CONTEXT* SpbContext)
 	KeDelayExecutionThread(KernelMode, TRUE, &delay);
 }
 
-void nvt_set_custom_cmd(SPB_CONTEXT* SpbContext, unsigned char cmd, unsigned short value)
+NTSTATUS nvt_set_custom_cmd(SPB_CONTEXT* SpbContext, unsigned char cmd, unsigned short value)
 {
     unsigned char buf[5] = { 0 };
     
@@ -148,7 +148,9 @@ void nvt_set_custom_cmd(SPB_CONTEXT* SpbContext, unsigned char cmd, unsigned sho
     delay.QuadPart = RELATIVE(MILLISECONDS(35));
 	KeDelayExecutionThread(KernelMode, TRUE, &delay);
 
-    nt36xxx_set_page(SpbContext, EVENT_BUF_ADDR);
+    NTSTATUS status = nt36xxx_set_page(SpbContext, EVENT_BUF_ADDR);
+    if (!NT_SUCCESS(status))
+        return status;
 
     //event loop will read 0xBF and call xiaomi's cmd parser
     buf[0] = 0xBF;
@@ -159,7 +161,7 @@ void nvt_set_custom_cmd(SPB_CONTEXT* SpbContext, unsigned char cmd, unsigned sho
     //0x53-0x54 is a short value
     buf[3] = value & 0xFF;
     buf[4] = (value >> 8) & 0xFF;
-    SpbWriteDataSynchronously(SpbContext, SPI_WRITE_MASK(0x50), buf, 5);
+    return SpbWriteDataSynchronously(SpbContext, SPI_WRITE_MASK(0x50), buf, 5);
 }
 
 NTSTATUS
@@ -518,10 +520,18 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
 
     nvt_boot_ready(SpbContext);
     
+#ifdef MUYU_THP
+    ntstatus = nvt_set_custom_cmd(SpbContext, 0x04, 0x00);
+    if (NT_SUCCESS(ntstatus))
+        ntstatus = nvt_set_custom_cmd(SpbContext, 0x19, 0x01);
+    if (NT_SUCCESS(ntstatus))
+        ntstatus = nvt_set_custom_cmd(SpbContext, 0x01, 0x01);
+#else
     //enable idle baseline update
     nvt_set_custom_cmd(SpbContext, 0x19, 0x00);
     //enter doze mode
     nvt_set_custom_cmd(SpbContext, 0x01, 0x02);
+#endif
     
 cleanup:
     if (NVTFWFilePath != NULL)
