@@ -10,7 +10,7 @@ Signature   = "$WINDOWS NT$"
 Class       = HIDClass
 ClassGuid   = {745A17A0-74D3-11D0-B6FE-00A0C90F57DA}
 Provider    = %Provider_Name%
-DriverVer   = 01/01/2021,22.39.10.250
+DriverVer   = 12/12/2026,22.39.10.252
 CatalogFile = nt36xxx.cat
 PnpLockdown = 1
 
@@ -70,6 +70,12 @@ StartType      = %SERVICE_DEMAND_START%
 ErrorControl   = %SERVICE_ERROR_NORMAL%
 ServiceBinary  = %13%\nt36xxx.sys
 LoadOrderGroup = Base
+AddReg = MuyuParameters
+
+[MuyuParameters]
+HKR,Parameters,Load,%REG_DWORD%,0
+HKR,Parameters,Stage,%REG_DWORD%,0
+HKR,Parameters,Error,%REG_DWORD%,0
 
 ; ------------- Strings section
 [Strings]

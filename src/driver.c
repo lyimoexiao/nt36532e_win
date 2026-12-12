@@ -28,6 +28,33 @@
 #include <driver.h>
 #include <driver.tmh>
 
+#ifdef MUYU_THP
+static VOID MuyuWriteParameter(PDRIVER_OBJECT DriverObject, PCWSTR Name, ULONG Value)
+{
+    HANDLE key;
+    UNICODE_STRING field;
+    if (KeGetCurrentIrql() == PASSIVE_LEVEL &&
+        NT_SUCCESS(IoOpenDriverRegistryKey(DriverObject, DriverRegKeyParameters, KEY_SET_VALUE, 0, &key))) {
+        RtlInitUnicodeString(&field, Name);
+        ZwSetValueKey(key, &field, 0, REG_DWORD, &Value, sizeof(Value));
+        ZwClose(key);
+    }
+}
+
+VOID MuyuRecord(PCWSTR Name, ULONG Value)
+{
+    WDFKEY key;
+    UNICODE_STRING field;
+    if (KeGetCurrentIrql() == PASSIVE_LEVEL &&
+        NT_SUCCESS(WdfDriverOpenParametersRegistryKey(WdfGetDriver(), KEY_SET_VALUE,
+            WDF_NO_OBJECT_ATTRIBUTES, &key))) {
+        RtlInitUnicodeString(&field, Name);
+        WdfRegistryAssignULong(key, &field, Value);
+        WdfRegistryClose(key);
+    }
+}
+#endif
+
 #ifdef ALLOC_PRAGMA
 #pragma alloc_text(PAGE, OnDeviceAdd)
 #pragma alloc_text(PAGE, OnContextCleanup)
@@ -64,6 +91,9 @@ Return Value:
     //
     // Initialize tracing via WPP
     //
+#ifdef MUYU_THP
+    MuyuWriteParameter(DriverObject, L"Load", 1);
+#endif
     WPP_INIT_TRACING(DriverObject, RegistryPath);
 
     //
@@ -82,6 +112,12 @@ Return Value:
         &config,
         WDF_NO_HANDLE
     );
+
+#ifdef MUYU_THP
+    MuyuWriteParameter(DriverObject, L"Error", status);
+    if (NT_SUCCESS(status))
+        MuyuRecord(L"Load", 2);
+#endif
 
     if (!NT_SUCCESS(status))
     {
@@ -138,6 +174,9 @@ Return Value:
 
     UNREFERENCED_PARAMETER(Driver);
     PAGED_CODE();
+#ifdef MUYU_THP
+    MuyuRecord(L"Load", 3);
+#endif
 
     //
     // Relinquish power policy ownership because HIDCLASS acts a power
@@ -181,6 +220,9 @@ Return Value:
     }
 
     devContext = GetDeviceContext(fxDevice);
+#ifdef MUYU_THP
+    MuyuRecord(L"Load", 4);
+#endif
     devContext->FxDevice = fxDevice;
     devContext->InputMode = MODE_MULTI_TOUCH;
 
@@ -266,6 +308,7 @@ Return Value:
     }
 
 #ifdef MUYU_THP
+    MuyuRecord(L"Load", 5);
     WDF_TIMER_CONFIG timerConfig;
     WDF_TIMER_CONFIG_INIT(&timerConfig, MuyuPollTouch);
     timerConfig.AutomaticSerialization = FALSE;
@@ -299,7 +342,12 @@ Return Value:
 #endif
 
 exit:
-
+#ifdef MUYU_THP
+    if (NT_SUCCESS(status))
+        MuyuRecord(L"Load", 6);
+    else
+        MuyuRecord(L"Error", status);
+#endif
     return status;
 }
 

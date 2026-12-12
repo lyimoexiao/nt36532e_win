@@ -262,6 +262,9 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
         ntstatus = STATUS_INVALID_IMAGE_FORMAT;
         goto cleanup;
     }
+#ifdef MUYU_THP
+    MuyuRecord(L"Stage", 8);
+#endif
 
     //nvt_bin_header_parser
     unsigned int partition = 0;

@@ -81,6 +81,7 @@ Ft5xConfigureFunctions(
     NTSTATUS status = nt36xxx_eng_reset(SpbContext);
     if (!NT_SUCCESS(status))
         return status;
+    MuyuRecord(L"Stage", 6);
     for (unsigned attempt = 0; attempt < 3; ++attempt) {
         unsigned char identity[10] = {0};
         status = nt36xxx_bootloader_reset(SpbContext);
@@ -90,15 +91,19 @@ Ft5xConfigureFunctions(
             status = SpbReadDataSynchronously(SpbContext, 0, identity, sizeof(identity), TRUE);
         if (!NT_SUCCESS(status))
             continue;
+        MuyuRecord(L"Chip", ((ULONG)identity[4] << 24) | ((ULONG)identity[7] << 16) |
+            ((ULONG)identity[8] << 8) | identity[9]);
         if (identity[4] == 0x0e && identity[7] == 0x32 && identity[8] == 0x65 && identity[9] == 0x03)
             break;
         status = STATUS_DEVICE_HARDWARE_ERROR;
     }
     if (!NT_SUCCESS(status))
         return status;
+    MuyuRecord(L"Stage", 7);
     status = NVTLoadFirmwareFile(controller->FxDevice, SpbContext);
     if (!NT_SUCCESS(status))
         return status;
+    MuyuRecord(L"Stage", 9);
     delay.QuadPart = RELATIVE(MILLISECONDS(25));
     for (unsigned attempt = 0; attempt < 20; ++attempt) {
         KeDelayExecutionThread(KernelMode, FALSE, &delay);
@@ -106,6 +111,10 @@ Ft5xConfigureFunctions(
         if (status != STATUS_DEVICE_PROTOCOL_ERROR)
             break;
     }
+    if (NT_SUCCESS(status) || status == STATUS_DEVICE_PROTOCOL_ERROR)
+        MuyuRecord(L"Header", *(UNALIGNED ULONG *)controller->EventBuffer);
+    if (NT_SUCCESS(status))
+        MuyuRecord(L"Stage", 10);
     return status;
 #else
     unsigned char dataBuffer[7] = {0};

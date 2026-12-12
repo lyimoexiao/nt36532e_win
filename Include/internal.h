@@ -69,6 +69,7 @@ typedef struct _DEVICE_EXTENSION
 #ifdef MUYU_THP
     WDFTIMER PollTimer;
     volatile LONG PollEnabled;
+    BOOLEAN PollRecorded;
 #endif
     BOOLEAN ServiceInterruptsAfterD0Entry;
     

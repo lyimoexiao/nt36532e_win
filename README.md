@@ -12,6 +12,16 @@ chip ID and a valid matrix header during startup. The driver reads the
 estimates finger positions and tracks up to ten contacts. Pen input is
 disabled in this mode. SPI transfers and touch input need hardware validation.
 
+For a test build, use KMDF 1.33 headers, libraries and version macros
+consistently. The minimum version in the driver must be 33. The THP6 PE
+monitor reads `HKLM\SYSTEM\CurrentControlSet\Services\nt36xxx\Parameters`.
+`Load` tracks driver creation through timer setup. `Stage` values 1 to 5
+cover resource discovery, SPB, context allocation, settings and controller
+startup. Stages 6 to 10 cover reset, chip identity, firmware validation,
+upload and a valid matrix header. Stages 11 to 13 cover hardware readiness,
+D0 and the first poll. Check `Error`, `Chip`, `Header` and `PollStatus`
+alongside the SPI controller's first error in `muyu-pe.log`.
+
 In this repository you can find the NT36523E controller driver for Windows (KMDF).
 This driver only works with NT36523E controller found in Xiaomi Pad 6S Pro 12.4. For now, it only works with 3048x2032 resolution.
 

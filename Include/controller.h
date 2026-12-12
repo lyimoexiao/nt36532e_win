@@ -12,6 +12,10 @@
 #include "hid.h"
 #include "spb.h"
 
+#ifdef MUYU_THP
+VOID MuyuRecord(PCWSTR Name, ULONG Value);
+#endif
+
 //
 // Memory tags
 //

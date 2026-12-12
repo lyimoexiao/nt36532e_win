@@ -121,6 +121,11 @@ VOID MuyuPollTouch(WDFTIMER Timer)
     if (!InterlockedCompareExchange(&context->PollEnabled, 0, 0))
         return;
     NTSTATUS status = Ft5xServiceInterrupts(context->TouchContext, &context->I2CContext, &context->ReportContext);
+    if (!context->PollRecorded) {
+        context->PollRecorded = TRUE;
+        MuyuRecord(L"PollStatus", status);
+        MuyuRecord(L"Stage", 13);
+    }
     FT5X_CONTROLLER_CONTEXT *controller = context->TouchContext;
     WdfWaitLockAcquire(controller->ControllerLock, NULL);
     if (InterlockedCompareExchange(&context->PollEnabled, 0, 0))
@@ -185,7 +190,10 @@ Return Value:
     //      Service chip in case we missed an edge during D3 or boot-up.
     //
 #ifdef MUYU_THP
+    MuyuRecord(L"Error", status);
     if (NT_SUCCESS(status)) {
+        devContext->PollRecorded = FALSE;
+        MuyuRecord(L"Stage", 12);
         InterlockedExchange(&devContext->PollEnabled, 1);
         WdfTimerStart(devContext->PollTimer, WDF_REL_TIMEOUT_IN_MS(16));
     }
@@ -360,6 +368,10 @@ OnPrepareHardware(
 
     status = STATUS_INSUFFICIENT_RESOURCES;
     devContext = GetDeviceContext(FxDevice);
+#ifdef MUYU_THP
+    MuyuRecord(L"Stage", 1);
+    MuyuRecord(L"Error", STATUS_SUCCESS);
+#endif
 
     //
     // Get the resouce hub connection ID for our I2C driver
@@ -442,6 +454,9 @@ OnPrepareHardware(
     //
     // Initialize Spb so the driver can issue reads/writes
     //
+#ifdef MUYU_THP
+    MuyuRecord(L"Stage", 2);
+#endif
     status = SpbTargetInitialize(FxDevice, &devContext->I2CContext);
 
     if (!NT_SUCCESS(status))
@@ -481,6 +496,9 @@ OnPrepareHardware(
     //
     // Prepare the hardware for touch scanning
     //
+#ifdef MUYU_THP
+    MuyuRecord(L"Stage", 3);
+#endif
     status = TchAllocateContext(&devContext->TouchContext, FxDevice);
 
     if (!NT_SUCCESS(status))
@@ -497,6 +515,9 @@ OnPrepareHardware(
     //
     // Fetch controller settings from registry
     //
+#ifdef MUYU_THP
+    MuyuRecord(L"Stage", 4);
+#endif
     status = TchRegistryGetControllerSettings(
         devContext->TouchContext,
         devContext->FxDevice);
@@ -535,6 +556,9 @@ OnPrepareHardware(
     //
     // Start the controller
     //
+#ifdef MUYU_THP
+    MuyuRecord(L"Stage", 5);
+#endif
     status = TchStartDevice(devContext->TouchContext, &devContext->I2CContext);
 
     if (!NT_SUCCESS(status))
@@ -589,7 +613,12 @@ OnPrepareHardware(
 #endif
 
 exit:
-
+#ifdef MUYU_THP
+    if (NT_SUCCESS(status))
+        MuyuRecord(L"Stage", 11);
+    else
+        MuyuRecord(L"Error", status);
+#endif
     return status;
 }
 
