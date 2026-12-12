@@ -186,7 +186,7 @@ TchSendReport(
 	status = WdfRequestRetrieveOutputBuffer(
 		request,
 		sizeof(HID_INPUT_REPORT),
-		&hidReportRequestBuffer,
+		(PVOID *)&hidReportRequestBuffer,
 		&hidReportRequestBufferLength);
 
 	if (!NT_SUCCESS(status))
@@ -671,7 +671,7 @@ Return Value:
 	status = WdfRequestRetrieveOutputBuffer(
 		Request,
 		sizeof (HID_DEVICE_ATTRIBUTES),
-		&deviceAttributes,
+		(PVOID *)&deviceAttributes,
 		NULL);
 
 	if (!NT_SUCCESS(status))

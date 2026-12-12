@@ -74,7 +74,7 @@ SpbDoWriteDataSynchronously(
             TOUCH_POOL_TAG,
             length,
             &memory,
-            &buffer);
+            (PVOID *)&buffer);
 
         if (!NT_SUCCESS(status))
         {
@@ -264,7 +264,7 @@ SpbReadDataSynchronously(
             TOUCH_POOL_TAG,
             Length,
             &memory,
-            &buffer);
+            (PVOID *)&buffer);
 
         if (!NT_SUCCESS(status))
         {

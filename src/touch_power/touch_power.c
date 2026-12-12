@@ -16,7 +16,7 @@ PowerToggle(
 )
 {
     NTSTATUS status = STATUS_SUCCESS;
-    PUCHAR buffer;
+    PVOID buffer;
     WDFMEMORY memory;
     WDF_MEMORY_DESCRIPTOR memoryDescriptor;
     ULONG_PTR bytesReturned = 0;

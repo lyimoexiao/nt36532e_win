@@ -499,7 +499,7 @@ exit:
 	return status;
 }
 
-NTSTATUS
+VOID
 TchContinuousObjectInterruptServicingEvtTimerFunc(
 	IN WDFTIMER Timer
 )
@@ -545,8 +545,6 @@ exit:
 		TRACE_REPORTING,
 		"TchContinuousObjectInterruptServicingEvtTimerFunc EXIT - 0x%08lX",
 		status);
-
-	return status;
 }
 
 NTSTATUS

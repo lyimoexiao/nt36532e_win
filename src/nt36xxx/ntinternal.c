@@ -87,9 +87,7 @@ Ft5xConfigureFunctions(
         "TEST READ: %X %X %X %X %X %X %X",
         dataBuffer[0], dataBuffer[1], dataBuffer[2], dataBuffer[3], dataBuffer[4], dataBuffer[5], dataBuffer[6]);
 
-    //NVTLoadFirmwareFile(controller->FxDevice, SpbContext);
-
-    return STATUS_SUCCESS;
+    return NVTLoadFirmwareFile(controller->FxDevice, SpbContext);
 }
 
 struct nt36xxx_abs_object {
@@ -155,7 +153,7 @@ Return Value:
     unsigned char pen_btn1 = 0;
 #endif
 
-    unsigned short max_x = 30480, max_y = 20320;
+    unsigned short max_x = 3200, max_y = 2136;
 
     WdfWaitLockAcquire(controller->ControllerLock, NULL);
 

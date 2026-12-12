@@ -466,7 +466,7 @@
     <ClInclude Include="..\include\nt36xxx\ntinternal.h" />
   </ItemGroup>
   <ItemGroup>
-    <CopyFileToFolders Include="..\firmware\novatek_nt36532e_fw.bin">
+    <CopyFileToFolders Include="..\firmware\novatek_nt36532_o81_fw_tm.bin">
       <FileType>Document</FileType>
     </CopyFileToFolders>
   </ItemGroup>

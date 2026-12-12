@@ -3,8 +3,6 @@
 
 //Firmware update functions copied from linux driver
 
-PUCHAR fwbuf = NULL;
-
 struct nvt_ts_bin_map {
     char name[12];
     unsigned int BIN_addr;
@@ -12,8 +10,6 @@ struct nvt_ts_bin_map {
     unsigned int size;
     unsigned int crc;
 };
-
-static struct nvt_ts_bin_map* bin_map;
 
 int nt36xxx_set_page(IN SPB_CONTEXT* SpbContext, IN unsigned int pageaddr)
 {
@@ -91,6 +87,8 @@ static void nvt_set_bld_crc_bank(unsigned int DES_ADDR, unsigned int SRAM_ADDR,
 {
     /* write destination address */
     nt36xxx_set_page(SpbContext, DES_ADDR);
+    UCHAR fwbuf[4];
+
     fwbuf[0] = (SRAM_ADDR) & 0xFF;
     fwbuf[1] = (SRAM_ADDR >> 8) & 0xFF;
     fwbuf[2] = (SRAM_ADDR >> 16) & 0xFF;
@@ -178,22 +176,32 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
     WDFKEY          hKey = NULL;
 
     UNICODE_STRING  NVTFWFilePathKey;
-    WDFSTRING NVTFWFilePath;
+    WDFSTRING NVTFWFilePath = NULL;
+    PUCHAR fwbuf = NULL;
+    struct nvt_ts_bin_map* bin_map = NULL;
+    WCHAR pathBuffer[256];
+
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return STATUS_INVALID_DEVICE_STATE;
 
     RtlInitUnicodeString(&NVTFWFilePathKey, L"NVTFWImageTianmaPath");
 
-    PCHAR buffer = (PCHAR)ExAllocatePool2(
+    PUCHAR buffer = ExAllocatePool2(
         POOL_FLAG_NON_PAGED,
         FWBUFFER_SIZE,
         TOUCH_POOL_TAG
     );
+    if (buffer == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
 
     //FILE_STANDARD_INFORMATION fileInfo = { 0 };
 
-    WdfStringCreate(
+    ntstatus = WdfStringCreate(
         NULL,
         WDF_NO_OBJECT_ATTRIBUTES,
         &NVTFWFilePath);
+    if (!NT_SUCCESS(ntstatus))
+        goto cleanup;
 
     ntstatus = WdfDeviceOpenRegistryKey(FxDevice,
         PLUGPLAY_REGKEY_DRIVER,
@@ -207,70 +215,70 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
 
         WdfRegistryClose(hKey);
     }
+    if (!NT_SUCCESS(ntstatus))
+        goto cleanup;
 
     WdfStringGetUnicodeString(NVTFWFilePath, &uniName);
 
     ntFWPath.Length = 0;
-    ntFWPath.MaximumLength = 256 * sizeof(WCHAR);
-    ntFWPath.Buffer = ExAllocatePool2(POOL_FLAG_NON_PAGED, ntFWPath.MaximumLength, TOUCH_POOL_TAG);
+    ntFWPath.MaximumLength = sizeof(pathBuffer);
+    ntFWPath.Buffer = pathBuffer;
 
     RtlAppendUnicodeToString(&ntFWPath, L"\\DosDevices\\");
-    RtlAppendUnicodeStringToString(&ntFWPath, &uniName);
+    ntstatus = RtlAppendUnicodeStringToString(&ntFWPath, &uniName);
+    if (!NT_SUCCESS(ntstatus))
+        goto cleanup;
 
     InitializeObjectAttributes(&objAttr, &ntFWPath,
         OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
         NULL, NULL);
 
 
-    // Do not try to perform any file operations at higher IRQL levels.
-    // Instead, you may use a work item or a system worker thread to perform file operations.
-
-    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
-        return STATUS_INVALID_DEVICE_STATE;
-
     ntstatus = ZwCreateFile(&handle,
-        GENERIC_READ,
+        GENERIC_READ | SYNCHRONIZE,
         &objAttr, &ioStatusBlock, NULL,
         FILE_ATTRIBUTE_NORMAL,
-        0,
+        FILE_SHARE_READ,
         FILE_OPEN,
         FILE_SYNCHRONOUS_IO_NONALERT,
         NULL, 0);
-
-    /*ntstatus = ZwQueryInformationFile(
-        handle,
-        &ioStatusBlock,
-        &fileInfo,
-        sizeof(fileInfo),
-        FileStandardInformation
-    );*/
 
     if (NT_SUCCESS(ntstatus)) {
         Trace(
             TRACE_LEVEL_INFORMATION,
             TRACE_INTERRUPT,
-            "Found: novatek_nt36532e_fw.bin");
+            "Found: novatek_nt36532_o81_fw_tm.bin");
 
         byteOffset.QuadPart = 0;
         ntstatus = ZwReadFile(handle, NULL, NULL, NULL, &ioStatusBlock,
             buffer, FWBUFFER_SIZE, &byteOffset, NULL);
         ZwClose(handle);
     }
+    if (!NT_SUCCESS(ntstatus))
+        goto cleanup;
+    if (ioStatusBlock.Information != FWBUFFER_SIZE) {
+        ntstatus = STATUS_INVALID_IMAGE_FORMAT;
+        goto cleanup;
+    }
 
     //nvt_bin_header_parser
-    static unsigned int partition = 0;
-    static unsigned char ilm_dlm_num = 2;
-    static unsigned char cascade_2nd_header_info = 0;
+    unsigned int partition = 0;
+    const unsigned char ilm_dlm_num = 2;
+    unsigned char cascade_2nd_header_info = 0;
 
     unsigned int list = 0;
     unsigned int pos = 0x00;
     unsigned int end = 0x00;
-    unsigned char info_sec_num = 0;
+    unsigned int info_sec_num = 0;
     unsigned char ovly_sec_num = 0;
     unsigned char ovly_info = 0;
     unsigned char find_bin_header = 0;
 
-    end = buffer[0] + (buffer[1] << 8) + (buffer[2] << 16) + (buffer[3] << 24);
+    end = byte_to_word(buffer);
+    if (end < 0x30 || end > FWBUFFER_SIZE || (end & 0x0F)) {
+        ntstatus = STATUS_INVALID_IMAGE_FORMAT;
+        goto cleanup;
+    }
     cascade_2nd_header_info = (buffer[0x20] & 0x02) >> 1;
     Trace(
         TRACE_LEVEL_INFORMATION,
@@ -320,10 +328,8 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
         TOUCH_POOL_TAG
     );
     if (bin_map == NULL) {
-        Trace(
-            TRACE_LEVEL_INFORMATION,
-            TRACE_INTERRUPT,
-            "kzalloc for bin_map failed!\n");
+        ntstatus = STATUS_INSUFFICIENT_RESOURCES;
+        goto cleanup;
     }
 
     for (list = 0; list < partition; list++) {
@@ -348,7 +354,7 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
          * [2] parsing others header info
          * SRAM_addr : size : BIN_addr : crc (16-bytes)
          */
-        if ((list >= ilm_dlm_num) && ((unsigned char)list < (ilm_dlm_num + info_sec_num))) {
+        if ((list >= ilm_dlm_num) && (list < (ilm_dlm_num + info_sec_num))) {
             if (find_bin_header == 0) {
                 /* others partition located at 0x30 offset */
                 pos = 0x30 + (0x10 * (list - ilm_dlm_num));
@@ -377,9 +383,14 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
          * [3] parsing overlay section header info
          * SRAM_addr : size : BIN_addr : crc (16-bytes)
          */
-        if ((unsigned char)list >= (ilm_dlm_num + info_sec_num)) {
+        if (list >= (ilm_dlm_num + info_sec_num)) {
             /* overlay info located at DLM (list = 1) start addr */
-            pos = bin_map[1].BIN_addr + (0x10 * (list - ilm_dlm_num - info_sec_num));
+            unsigned int offset = 0x10 * (list - ilm_dlm_num - info_sec_num);
+            if (bin_map[1].BIN_addr > FWBUFFER_SIZE - 0x10 - offset) {
+                ntstatus = STATUS_INVALID_IMAGE_FORMAT;
+                goto cleanup;
+            }
+            pos = bin_map[1].BIN_addr + offset;
 
             bin_map[list].SRAM_addr = byte_to_word((unsigned char*)&buffer[pos]);
             bin_map[list].size = byte_to_word((unsigned char*)&buffer[pos + 4]);
@@ -390,11 +401,15 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
         }
 
         /* BIN size error detect */
-        if ((bin_map[list].BIN_addr + bin_map[list].size) > FWBUFFER_SIZE) {
+        if (bin_map[list].size &&
+            (bin_map[list].BIN_addr >= FWBUFFER_SIZE ||
+             bin_map[list].size >= FWBUFFER_SIZE - bin_map[list].BIN_addr)) {
             Trace(
                 TRACE_LEVEL_INFORMATION,
                 TRACE_INTERRUPT, "access range (0x%08X to 0x%08X) is larger than bin size!\n",
                 bin_map[list].BIN_addr, bin_map[list].BIN_addr + bin_map[list].size);
+            ntstatus = STATUS_INVALID_IMAGE_FORMAT;
+            goto cleanup;
         }
 
         //		NVT_LOG("[%d][%s] SRAM (0x%08X), SIZE (0x%08X), BIN (0x%08X), CRC (0x%08X)\n",
@@ -409,9 +424,15 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
         NVT_TRANSFER_LEN + 2,
         TOUCH_POOL_TAG
     );
+    if (fwbuf == NULL) {
+        ntstatus = STATUS_INSUFFICIENT_RESOURCES;
+        goto cleanup;
+    }
 
     //nvt_download_firmware_hw_crc
-    nt36xxx_bootloader_reset(SpbContext);
+    ntstatus = nt36xxx_bootloader_reset(SpbContext);
+    if (!NT_SUCCESS(ntstatus))
+        goto cleanup;
 
     /* [0] ILM */
     /* write register bank */
@@ -445,14 +466,6 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
         //		NVT_LOG("[%d][%s] SRAM (0x%08X), SIZE (0x%08X), BIN (0x%08X)\n",
         //				list, name, SRAM_addr, size, BIN_addr);
 
-                /* Check data size */
-        if ((BIN_addr + size) > FWBUFFER_SIZE) {
-            Trace(
-                TRACE_LEVEL_INFORMATION,
-                TRACE_INTERRUPT, "access range (0x%08X to 0x%08X) is larger than bin size!\n",
-                BIN_addr, BIN_addr + size);
-        }
-
         /* ignore reserved partition (Reserved Partition size is zero) */
         if (!size)
             continue;
@@ -480,7 +493,8 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
                 Trace(
                     TRACE_LEVEL_INFORMATION,
                     TRACE_INTERRUPT, "set page failed, ret = %d\n", ret);
-                return ret;
+                ntstatus = ret;
+                goto cleanup;
             }
 
             //---write data into SRAM---
@@ -490,12 +504,13 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
                 Trace(
                     TRACE_LEVEL_INFORMATION,
                     TRACE_INTERRUPT, "write to sram failed, ret = %d\n", ret);
-                return ret;
+                ntstatus = ret;
+                goto cleanup;
             }
 
             SRAM_addr += NVT_TRANSFER_LEN;
             BIN_addr += NVT_TRANSFER_LEN;
-            size -= NVT_TRANSFER_LEN;
+            size -= len;
         }
     }
 
@@ -508,9 +523,13 @@ NVTLoadFirmwareFile(WDFDEVICE FxDevice, SPB_CONTEXT* SpbContext) {
     //enter doze mode
     nvt_set_custom_cmd(SpbContext, 0x01, 0x02);
     
-    ExFreePoolWithTag((PVOID)buffer, TOUCH_POOL_TAG);
-    ExFreePoolWithTag((PVOID)bin_map, TOUCH_POOL_TAG);
-    ExFreePoolWithTag((PVOID)fwbuf, TOUCH_POOL_TAG);
-
+cleanup:
+    if (NVTFWFilePath != NULL)
+        WdfObjectDelete(NVTFWFilePath);
+    if (bin_map != NULL)
+        ExFreePoolWithTag(bin_map, TOUCH_POOL_TAG);
+    if (fwbuf != NULL)
+        ExFreePoolWithTag(fwbuf, TOUCH_POOL_TAG);
+    ExFreePoolWithTag(buffer, TOUCH_POOL_TAG);
     return ntstatus;
 }
