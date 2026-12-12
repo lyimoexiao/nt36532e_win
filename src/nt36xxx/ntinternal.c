@@ -52,6 +52,8 @@ Ft5xChangePage(
 }
 
 #ifdef MUYU_THP
+#include <stdlib.h>
+
 static NTSTATUS MuyuReadFrame(FT5X_CONTROLLER_CONTEXT *controller, SPB_CONTEXT *bus)
 {
     NTSTATUS status = nt36xxx_set_page(bus, EVENT_BUF_ADDR);
@@ -60,6 +62,66 @@ static NTSTATUS MuyuReadFrame(FT5X_CONTROLLER_CONTEXT *controller, SPB_CONTEXT *
     if (NT_SUCCESS(status) && !MuyuValidHeader(controller->EventBuffer, MUYU_FRAME_BYTES))
         status = STATUS_DEVICE_PROTOCOL_ERROR;
     return status;
+}
+
+static void MuyuBeginContact(FT5X_CONTROLLER_CONTEXT *controller)
+{
+    WDFKEY key;
+    UNICODE_STRING request = RTL_CONSTANT_STRING(L"CalTarget");
+    UNICODE_STRING mapping = RTL_CONSTANT_STRING(L"CalMatrix");
+    MUYU_CALIBRATION calibration;
+    ULONG size, type, target;
+
+    controller->CalTarget = 0;
+    controller->CalSamples = 0;
+    controller->CalSumX = 0;
+    controller->CalSumY = 0;
+    if (controller->Matrix.calibration.version || KeGetCurrentIrql() != PASSIVE_LEVEL ||
+        !NT_SUCCESS(WdfDriverOpenParametersRegistryKey(WdfGetDriver(), KEY_QUERY_VALUE,
+            WDF_NO_OBJECT_ATTRIBUTES, &key)))
+        return;
+    if (NT_SUCCESS(WdfRegistryQueryValue(key, &mapping, sizeof(calibration), &calibration, &size, &type)) &&
+        type == REG_BINARY && size == sizeof(calibration) && MuyuValidCalibration(&calibration)) {
+        controller->Matrix.calibration = calibration;
+        RtlZeroMemory(controller->Matrix.slots, sizeof(controller->Matrix.slots));
+        MuyuDecode(&controller->Matrix, controller->EventBuffer, MUYU_FRAME_BYTES);
+        MuyuRecord(L"CalApplied", 1);
+    } else if (NT_SUCCESS(WdfRegistryQueryULong(key, &request, &target)) && target >= 1 && target <= 5) {
+        controller->CalTarget = target;
+    }
+    WdfRegistryClose(key);
+}
+
+static void MuyuSampleContact(FT5X_CONTROLLER_CONTEXT *controller)
+{
+    MUYU_POINT *point = NULL;
+    unsigned count = 0;
+    for (unsigned slot = 0; slot < MUYU_CONTACTS; ++slot) {
+        if (controller->Matrix.slots[slot].active) {
+            point = &controller->Matrix.slots[slot];
+            ++count;
+        }
+    }
+    if (count && !controller->ContactDown)
+        MuyuBeginContact(controller);
+    controller->ContactDown = count != 0;
+    if (!controller->CalTarget)
+        return;
+    ULONG samples = controller->CalSamples;
+    if (!count) {
+        if (samples >= 2)
+            MuyuRecord(L"CalSample", (controller->CalTarget << 24) |
+                ((controller->CalSumY / samples) << 12) | (controller->CalSumX / samples));
+        controller->CalTarget = 0;
+    } else if (count != 1 || (samples &&
+        (abs(point->horizontal - (int)(controller->CalSumX / samples)) > 90 ||
+         abs(point->vertical - (int)(controller->CalSumY / samples)) > 90))) {
+        controller->CalTarget = 0;
+    } else if (samples < 8) {
+        controller->CalSumX += point->horizontal;
+        controller->CalSumY += point->vertical;
+        controller->CalSamples++;
+    }
 }
 #endif
 
@@ -186,6 +248,7 @@ Return Value:
     status = MuyuReadFrame(controller, SpbContext);
     if (NT_SUCCESS(status) && MuyuDecode(&controller->Matrix, controller->EventBuffer, MUYU_FRAME_BYTES)) {
         controller->InvalidFrames = 0;
+        MuyuSampleContact(controller);
         for (unsigned slot = 0; slot < MUYU_CONTACTS; ++slot) {
             MUYU_POINT *contact = &controller->Matrix.slots[slot];
             if (contact->active) {
@@ -196,6 +259,8 @@ Return Value:
         }
     } else if (controller->InvalidFrames < 3 && ++controller->InvalidFrames == 3) {
         RtlZeroMemory(controller->Matrix.slots, sizeof(controller->Matrix.slots));
+        controller->ContactDown = FALSE;
+        controller->CalTarget = 0;
         status = STATUS_SUCCESS;
     }
     WdfWaitLockRelease(controller->ControllerLock);

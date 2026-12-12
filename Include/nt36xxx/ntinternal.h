@@ -189,6 +189,11 @@ typedef struct _FT5X_CONTROLLER_CONTEXT
 #ifdef MUYU_THP
 	MUYU_MATRIX Matrix;
 	ULONG InvalidFrames;
+	ULONG CalTarget;
+	ULONG CalSamples;
+	ULONG CalSumX;
+	ULONG CalSumY;
+	BOOLEAN ContactDown;
 #endif
 
 	//

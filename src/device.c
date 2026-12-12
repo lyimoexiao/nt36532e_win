@@ -129,7 +129,7 @@ VOID MuyuPollTouch(WDFTIMER Timer)
     FT5X_CONTROLLER_CONTEXT *controller = context->TouchContext;
     WdfWaitLockAcquire(controller->ControllerLock, NULL);
     if (InterlockedCompareExchange(&context->PollEnabled, 0, 0))
-        WdfTimerStart(Timer, WDF_REL_TIMEOUT_IN_MS(NT_SUCCESS(status) ? 16 : 80));
+        WdfTimerStart(Timer, WDF_REL_TIMEOUT_IN_MS((NT_SUCCESS(status) || status == STATUS_NO_DATA_DETECTED) ? 16 : 80));
     WdfWaitLockRelease(controller->ControllerLock);
 }
 
@@ -193,6 +193,7 @@ Return Value:
     MuyuRecord(L"Error", status);
     if (NT_SUCCESS(status)) {
         devContext->PollRecorded = FALSE;
+        MuyuRecord(L"CalibrationVersion", 1);
         MuyuRecord(L"Stage", 12);
         InterlockedExchange(&devContext->PollEnabled, 1);
         WdfTimerStart(devContext->PollTimer, WDF_REL_TIMEOUT_IN_MS(16));

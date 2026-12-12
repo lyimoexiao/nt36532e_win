@@ -196,16 +196,25 @@ TchReadReport(
 		INPUT, 0x03, /* Input (Const,Var,Abs,No Wrap,Linear,Preferred State,No Null Position) */ \
 		REPORT_SIZE, 0x08, /* Report Size (8) */ \
 		USAGE, 0x51, /* Usage (Contract Identifier) */ \
+		LOGICAL_MAXIMUM, 0x09, \
 		REPORT_COUNT, 0x01, /* Report Count (1) */ \
 		INPUT, 0x02, /* Input: (Data, Var, Abs) */ \
 		USAGE_PAGE, 0x01, /* Usage Page (Generic Desktop Ctrls) */ \
+		UNIT, 0x11, \
+		UNIT_EXPONENT, 0x0D, \
+		PHYSICAL_MINIMUM, 0x00, \
+		PHYSICAL_MAXIMUM_2, 0x5C, 0x5D, \
 		LOGICAL_MAXIMUM_2, X_MASK, /* Logical Maximum (3200) */ \
 		REPORT_SIZE, 0x10, /* Report Size (16) */ \
 		USAGE, 0x30, /* Usage (X) */ \
 		INPUT, 0x02, /* Input: (Data, Var, Abs) */ \
 		LOGICAL_MAXIMUM_2, Y_MASK, /* Logical Maximum (2136) */ \
+		PHYSICAL_MAXIMUM_2, 0xAC, 0x3F, \
 		USAGE, 0x31, /* Usage (Y) */ \
 		INPUT, 0x02, /* Input: (Data, Var, Abs) */ \
+		PHYSICAL_MAXIMUM, 0x00, \
+		UNIT, 0x00, \
+		UNIT_EXPONENT, 0x00, \
 	END_COLLECTION /* End Collection */
 
 #define FOCALTECH_FT5X_DIGITIZER_STYLUS_CONTACT_1 \
@@ -368,6 +377,7 @@ TchReadReport(
 		FOCALTECH_FT5X_DIGITIZER_FINGER_CONTACT, /* Finger Contact (10) */ \
 		USAGE_PAGE, 0x0D, /* Usage Page (Digitizer) */ \
 		USAGE, 0x54, /* Usage (Contact Count) */ \
+		LOGICAL_MAXIMUM, 0x0A, \
 		REPORT_SIZE, 0x08, /* Report Size (8) */ \
 		INPUT, 0x02, /* Input: (Data, Var, Abs) */ \
 		REPORT_ID, REPORTID_DEVICE_CAPS, /* Report ID (8) */ \

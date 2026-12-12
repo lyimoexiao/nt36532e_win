@@ -443,10 +443,11 @@ Return Value:
 				&ScratchY,
 				&ReportContext->Props);*/
 
+			HidReport.TouchReport.Contacts[currentFingerIndex].X = SctatchX;
+			HidReport.TouchReport.Contacts[currentFingerIndex].Y = ScratchY;
 			if (info.status == OBJECT_STATE_FINGER_PRESENT_WITH_ACCURATE_POS)
 			{
-				HidReport.TouchReport.Contacts[currentFingerIndex].X = SctatchX;
-				HidReport.TouchReport.Contacts[currentFingerIndex].Y = ScratchY;
+				HidReport.TouchReport.Contacts[currentFingerIndex].InRange = 1;
 				HidReport.TouchReport.Contacts[currentFingerIndex].TipSwitch = FINGER_STATUS;
 			}
 

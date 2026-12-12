@@ -10,7 +10,22 @@ This build uses a passive KMDF timer in D0. It requires the NT36532E
 chip ID and a valid matrix header during startup. The driver reads the
 60 by 40 matrix described in the `zeroHYH/muyu-mainline` touchscreen patch,
 estimates finger positions and tracks up to ten contacts. Pen input is
-disabled in this mode. SPI transfers and touch input need hardware validation.
+disabled in this mode. GPIO SPI and basic touch worked on the THP8 PE.
+
+Version 22.39.10.253 reports the last coordinates on finger lift, contact
+IDs 0 through 9 and a 239 by 163 mm panel. It advertises `CalibrationVersion=1`
+in the service parameters. The THP9 PE monitor requests targets 1 through 5
+using `CalTarget`. A stable single contact held for at least two frames
+publishes `CalSample` on lift. Bits 31 through 24 identify the target,
+bits 23 through 12 hold Y, and the low 12 bits hold X.
+
+After validation the monitor writes `CalMatrix` as eight little-endian
+32-bit integers. The fields are version 1, a flag for swapping the two
+20-row halves before clustering, then two rows of three signed Q16 affine
+coefficients. The driver accepts the mapping at the start of the next
+contact and sets `CalApplied=1`. Calibration is optional and the WinPE
+registry is temporary. Check the crosshair result and actual touch on
+the device before reusing a mapping.
 
 For a test build, use KMDF 1.33 headers, libraries and version macros
 consistently. The minimum version in the driver must be 33. The THP6 PE

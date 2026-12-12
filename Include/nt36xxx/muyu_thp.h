@@ -5,6 +5,40 @@
 #define MUYU_ROWS 40
 #define MUYU_CELLS (MUYU_COLUMNS * MUYU_ROWS)
 #define MUYU_CONTACTS 10
+#define MUYU_WIDTH 3200
+#define MUYU_HEIGHT 2136
+
+typedef struct {
+    int version;
+    int swapHalves;
+    int horizontal[3];
+    int vertical[3];
+} MUYU_CALIBRATION;
+
+static inline int MuyuAxis(const int axis[3], int horizontal, int vertical, int limit)
+{
+    long long value = (long long)axis[0] * horizontal + (long long)axis[1] * vertical + axis[2];
+    value = (value + 32768) / 65536;
+    return value < 0 ? 0 : (value > limit ? limit : (int)value);
+}
+
+static inline int MuyuValidCalibration(const MUYU_CALIBRATION *calibration)
+{
+    if (calibration->version != 1 || (unsigned)calibration->swapHalves > 1)
+        return 0;
+    for (int index = 0; index < 2; ++index) {
+        if (calibration->horizontal[index] < -131072 || calibration->horizontal[index] > 131072 ||
+            calibration->vertical[index] < -131072 || calibration->vertical[index] > 131072)
+            return 0;
+    }
+    long long determinant = (long long)calibration->horizontal[0] * calibration->vertical[1] -
+                            (long long)calibration->horizontal[1] * calibration->vertical[0];
+    if (determinant < 0)
+        determinant = -determinant;
+    return determinant >= (1LL << 31) && determinant <= (1LL << 33) &&
+        calibration->horizontal[2] >= -65536 * MUYU_WIDTH && calibration->horizontal[2] <= 2 * 65536 * MUYU_WIDTH &&
+        calibration->vertical[2] >= -65536 * MUYU_HEIGHT && calibration->vertical[2] <= 2 * 65536 * MUYU_HEIGHT;
+}
 
 typedef struct {
     int horizontal;
@@ -16,6 +50,7 @@ typedef struct {
     unsigned short pending[MUYU_CELLS];
     unsigned short weights[MUYU_CELLS];
     MUYU_POINT slots[MUYU_CONTACTS];
+    MUYU_CALIBRATION calibration;
 } MUYU_MATRIX;
 
 static inline int MuyuValidHeader(const unsigned char *frame, unsigned length)
@@ -38,7 +73,8 @@ static inline int MuyuDecode(MUYU_MATRIX *matrix, const unsigned char *frame, un
     MUYU_POINT contacts[MUYU_CONTACTS] = {0};
     unsigned count = 0;
     for (unsigned cell = 0; cell < MUYU_CELLS; ++cell) {
-        const unsigned char *sample = frame + 320 + cell * 2;
+        unsigned source = matrix->calibration.swapHalves ? (cell + MUYU_CELLS / 2) % MUYU_CELLS : cell;
+        const unsigned char *sample = frame + 320 + source * 2;
         int level = (short)(sample[0] | (sample[1] << 8)) - 10000;
         matrix->weights[cell] = level >= 120 ? (unsigned short)(level - 60) : 0;
     }
@@ -71,8 +107,12 @@ static inline int MuyuDecode(MUYU_MATRIX *matrix, const unsigned char *frame, un
             }
         }
         MUYU_POINT *contact = &contacts[count++];
-        contact->horizontal = (int)(horizontal * 3200 / (2 * MUYU_COLUMNS * total));
-        contact->vertical = 2136 - (int)(vertical * 2136 / (2 * MUYU_ROWS * total));
+        int rawX = (int)(horizontal * MUYU_WIDTH / (2 * MUYU_COLUMNS * total));
+        int rawY = MUYU_HEIGHT - (int)(vertical * MUYU_HEIGHT / (2 * MUYU_ROWS * total));
+        contact->horizontal = matrix->calibration.version ?
+            MuyuAxis(matrix->calibration.horizontal, rawX, rawY, MUYU_WIDTH) : rawX;
+        contact->vertical = matrix->calibration.version ?
+            MuyuAxis(matrix->calibration.vertical, rawX, rawY, MUYU_HEIGHT) : rawY;
         contact->active = 1;
     }
     for (unsigned slot = 0; slot < MUYU_CONTACTS; ++slot) {
