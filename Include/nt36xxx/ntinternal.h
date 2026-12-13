@@ -210,6 +210,13 @@ typedef struct _FT5X_CONTROLLER_CONTEXT
 	ULONGLONG LastSample;
 	ULONGLONG LastContact;
 	ULONGLONG LastStats;
+	ULONG ShortStreak;
+	ULONG FastRecoveries;
+	ULONG ActiveBadFrames;
+	ULONG MaxBadGapUs;
+	ULONG MaxServiceUs;
+	BOOLEAN ReconfirmShort;
+	BOOLEAN BadGapPending;
 #endif
 
 	//
@@ -231,6 +238,16 @@ typedef struct _FT5X_CONTROLLER_CONTEXT
 
     int HidQueueCount;
 } FT5X_CONTROLLER_CONTEXT;
+
+#ifdef MUYU_THP
+static inline void MuyuResetReadMode(FT5X_CONTROLLER_CONTEXT *controller)
+{
+    controller->ShortRun = 0;
+    controller->ShortStreak = 0;
+    controller->ReconfirmShort = FALSE;
+    controller->BadGapPending = FALSE;
+}
+#endif
 
 NTSTATUS
 Ft5xBuildFunctionsTable(

@@ -1,7 +1,8 @@
 #pragma once
 
 #define MUYU_FRAME_BYTES 5433
-#define MUYU_SHORT_BYTES (256U + 20U + 4U * 0x4bfU)
+#define MUYU_PAYLOAD_OFFSET (256U + 20U)
+#define MUYU_SHORT_BYTES (MUYU_PAYLOAD_OFFSET + 4U * 0x4bfU)
 #define MUYU_SHORT_CONFIRM 8U
 #define MUYU_COLUMNS 60
 #define MUYU_ROWS 40
@@ -83,7 +84,12 @@ static inline int MuyuShortTouch(const unsigned char *frame)
 
 static inline int MuyuValidHeader(const unsigned char *frame, unsigned length)
 {
-    if ((length != MUYU_FRAME_BYTES && length != MUYU_SHORT_BYTES) || frame[256] != 0xa5 || frame[257] != 0x61)
+    if (!frame || (length != MUYU_FRAME_BYTES && length != MUYU_SHORT_BYTES) ||
+        frame[256] != 0xa5 || frame[257] != 0x61)
+        return 0;
+    unsigned words = frame[264] | ((unsigned)frame[265] << 8) |
+        ((unsigned)frame[266] << 16) | ((unsigned)frame[267] << 24);
+    if ((words != 0x4bfU && words != 0x509U) || words > (length - MUYU_PAYLOAD_OFFSET) / 4U)
         return 0;
     for (unsigned offset = 260; offset < 268; ++offset) {
         if (offset == 262 || offset == 263)
@@ -288,13 +294,14 @@ static inline void MuyuTrack(MUYU_MATRIX *matrix, MUYU_POINT contacts[], unsigne
                     ++matrix->onsetRecoveries;
             }
             int uninterrupted = !weak && !previous->weak && !dropped && !previous->missed;
-            int moving = uninterrupted && best >= 8 * 8 &&
-                MuyuDistanceSquared(deltaX - previous->stepX, deltaY - previous->stepY) <= best / 4;
+            int resumed = !weak && !previous->weak && previous->stable && dropped + previous->missed == 1 &&
+                MuyuDistanceSquared(deltaX - 2 * previous->stepX, deltaY - 2 * previous->stepY) < 160 * 160;
+            int frames = resumed ? 2 : 1;
+            int moving = (uninterrupted || (single && resumed)) && best >= frames * frames * 8 * 8 &&
+                MuyuDistanceSquared(deltaX - frames * previous->stepX, deltaY - frames * previous->stepY) <= best / 4;
             int gain = best > 48 * 48 || moving ? 4 : 3;
             if (uninterrupted && previous->stable && best <= 2 * 2)
                 gain = 0;
-            int resumed = !weak && !previous->weak && previous->stable && dropped + previous->missed == 1 &&
-                MuyuDistanceSquared(deltaX - 2 * previous->stepX, deltaY - 2 * previous->stepY) < 160 * 160;
             int follow = single && !dropped && !previous->missed && (!weak || best >= 200 * 200);
             int recovered = single && dropped + previous->missed == 1 && best >= 800 * 800;
             int divisor = (uninterrupted || follow) && gain ? 1 : (resumed || recovered ? 2 : 0);

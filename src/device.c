@@ -123,13 +123,16 @@ VOID MuyuPollTouch(WDFTIMER Timer)
     ULONG64 counter;
     ULONGLONG started = KeQueryInterruptTimePrecise(&counter);
     NTSTATUS status = Ft5xServiceInterrupts(context->TouchContext, &context->I2CContext, &context->ReportContext);
+    ULONGLONG now = KeQueryInterruptTimePrecise(&counter);
+    ULONGLONG serviceUs = (now - started) / 10;
     if (!context->PollRecorded) {
         context->PollRecorded = TRUE;
         MuyuRecord(L"PollStatus", status);
         MuyuRecord(L"Stage", 13);
     }
     FT5X_CONTROLLER_CONTEXT *controller = context->TouchContext;
-    ULONGLONG now = KeQueryInterruptTimePrecise(&counter);
+    if (serviceUs > controller->MaxServiceUs)
+        controller->MaxServiceUs = serviceUs > 0xffffffffULL ? 0xffffffffU : (ULONG)serviceUs;
     controller->Polls++;
     if (!controller->ContactDown) {
         controller->LastContact = 0;
@@ -149,9 +152,13 @@ VOID MuyuPollTouch(WDFTIMER Timer)
         MuyuRecord(L"ShortActive", controller->ShortRun >= MUYU_SHORT_CONFIRM);
         MuyuRecord(L"ShortReads", controller->ShortReads);
         MuyuRecord(L"ShortFallbacks", controller->ShortFallbacks);
+        MuyuRecord(L"FastRecoveries", controller->FastRecoveries);
         MuyuRecord(L"LastShortStatus", controller->LastShortStatus);
         MuyuRecord(L"LastFrameBytes", controller->LastFrameBytes);
         MuyuRecord(L"BadFrames", controller->BadFrames);
+        MuyuRecord(L"ActiveBadFrames", controller->ActiveBadFrames);
+        MuyuRecord(L"MaxBadGapUs", controller->MaxBadGapUs);
+        MuyuRecord(L"MaxServiceUs", controller->MaxServiceUs);
         MuyuRecord(L"PenFrames", controller->PenFrames);
         MuyuRecord(L"ReportErrors", controller->ReportErrors);
         MuyuRecord(L"Bridged", controller->Matrix.bridged);
@@ -173,8 +180,9 @@ VOID MuyuPollTouch(WDFTIMER Timer)
     ULONG delay = controller->InvalidFrames >= 3 ? 80 :
         controller->ContactDown || controller->InvalidFrames || NT_SUCCESS(status) ? 1 : 8;
     LONGLONG due = WDF_REL_TIMEOUT_IN_MS(delay);
-    if (controller->ContactDown && NT_SUCCESS(status) && !controller->InvalidFrames &&
-        now - started >= 10000ULL)
+    if (controller->ContactDown && serviceUs >= 1000 &&
+        ((NT_SUCCESS(status) && !controller->InvalidFrames) ||
+         (controller->ReconfirmShort && controller->InvalidFrames == 1)))
         due = WDF_REL_TIMEOUT_IN_MS(1) / 10;
     WdfWaitLockAcquire(controller->ControllerLock, NULL);
     if (InterlockedCompareExchange(&context->PollEnabled, 0, 0))
@@ -224,7 +232,7 @@ Return Value:
 
 #ifdef MUYU_THP
     FT5X_CONTROLLER_CONTEXT *controller = devContext->TouchContext;
-    controller->ShortRun = 0;
+    MuyuResetReadMode(controller);
 #endif
     status = TchWakeDevice(devContext->TouchContext, &devContext->I2CContext);
 

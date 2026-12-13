@@ -58,11 +58,14 @@ static NTSTATUS MuyuReadFrame(FT5X_CONTROLLER_CONTEXT *controller, SPB_CONTEXT *
 {
     ULONG length = controller->ShortRun >= MUYU_SHORT_CONFIRM ? MUYU_SHORT_BYTES : MUYU_FRAME_BYTES;
     NTSTATUS status = nt36xxx_set_page(bus, EVENT_BUF_ADDR);
+    BOOLEAN retryShort = FALSE;
     controller->LastFrameBytes = 0;
     if (NT_SUCCESS(status)) {
         if (length == MUYU_SHORT_BYTES)
             ++controller->ShortReads;
         status = SpbReadDataSynchronously(bus, 0, controller->EventBuffer, length, TRUE);
+        retryShort = length == MUYU_SHORT_BYTES && status == STATUS_DEVICE_DATA_ERROR &&
+            controller->ShortStreak >= MUYU_SHORT_CONFIRM;
     }
     if (NT_SUCCESS(status) && !MuyuValidHeader(controller->EventBuffer, length))
         status = STATUS_DEVICE_PROTOCOL_ERROR;
@@ -72,15 +75,22 @@ static NTSTATUS MuyuReadFrame(FT5X_CONTROLLER_CONTEXT *controller, SPB_CONTEXT *
             controller->LastShortStatus = (ULONG)status;
         }
         controller->ShortRun = 0;
+        controller->ShortStreak = 0;
+        controller->ReconfirmShort = retryShort;
         return status;
     }
     controller->LastFrameBytes = length;
     if (length == MUYU_FRAME_BYTES) {
         if (!MuyuShortTouch(controller->EventBuffer))
             controller->ShortRun = 0;
-        else if (controller->ShortRun < MUYU_SHORT_CONFIRM)
+        else if (controller->ReconfirmShort) {
+            controller->ShortRun = MUYU_SHORT_CONFIRM;
+            ++controller->FastRecoveries;
+        } else if (controller->ShortRun < MUYU_SHORT_CONFIRM)
             ++controller->ShortRun;
-    }
+        controller->ReconfirmShort = FALSE;
+    } else if (controller->ShortStreak < MUYU_SHORT_CONFIRM)
+        ++controller->ShortStreak;
     return status;
 }
 
@@ -161,7 +171,7 @@ Ft5xConfigureFunctions(
     KeDelayExecutionThread(KernelMode, TRUE, &delay);
 
 #ifdef MUYU_THP
-    controller->ShortRun = 0;
+    MuyuResetReadMode(controller);
     NTSTATUS status = nt36xxx_eng_reset(SpbContext);
     if (!NT_SUCCESS(status))
         return status;
@@ -192,7 +202,7 @@ Ft5xConfigureFunctions(
     for (unsigned attempt = 0; attempt < 20; ++attempt) {
         KeDelayExecutionThread(KernelMode, FALSE, &delay);
         status = MuyuReadFrame(controller, SpbContext);
-        if (status != STATUS_DEVICE_PROTOCOL_ERROR)
+        if (status != STATUS_DEVICE_PROTOCOL_ERROR && status != STATUS_DEVICE_DATA_ERROR)
             break;
     }
     if (NT_SUCCESS(status) || status == STATUS_DEVICE_PROTOCOL_ERROR)
@@ -283,25 +293,37 @@ Return Value:
         MuyuDecodeValid(&controller->Matrix, controller->EventBuffer, controller->InvalidFrames);
         controller->InvalidFrames = 0;
         MuyuSampleContact(controller);
-        if (!controller->ContactDown)
+        if (!controller->ContactDown) {
             controller->LastSample = 0;
+            controller->BadGapPending = FALSE;
+        }
         for (unsigned slot = 0; slot < MUYU_CONTACTS; ++slot) {
             MUYU_POINT *contact = &controller->Matrix.slots[slot];
             if (contact->active) {
-                if (!contact->missed)
+                if (!contact->missed) {
+                    if (controller->BadGapPending && controller->Matrix.elapsedUs > controller->MaxBadGapUs)
+                        controller->MaxBadGapUs = controller->Matrix.elapsedUs;
+                    controller->BadGapPending = FALSE;
                     controller->LastSample = now;
+                }
                 Data->States[slot] = OBJECT_STATE_FINGER_PRESENT_WITH_ACCURATE_POS;
                 Data->Positions[slot].X = contact->horizontal;
                 Data->Positions[slot].Y = contact->vertical;
             }
         }
     } else {
-        if (status != STATUS_NO_DATA_DETECTED)
+        if (status != STATUS_NO_DATA_DETECTED) {
             controller->BadFrames++;
+            if (controller->ContactDown) {
+                ++controller->ActiveBadFrames;
+                controller->BadGapPending = TRUE;
+            }
+        }
         if (controller->InvalidFrames < 3 && ++controller->InvalidFrames == 3) {
             if (controller->ContactDown)
                 ++controller->ForcedLifts;
             controller->LastSample = 0;
+            controller->BadGapPending = FALSE;
             RtlZeroMemory(controller->Matrix.slots, sizeof(controller->Matrix.slots));
             controller->ContactDown = FALSE;
             controller->CalTarget = 0;

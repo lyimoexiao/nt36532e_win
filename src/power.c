@@ -259,6 +259,9 @@ TchPowerSettingCallback(
             WdfWaitLockAcquire(ControllerContext->ControllerLock, NULL);
 
             //Load firmware each time after display turned on
+#ifdef MUYU_THP
+            MuyuResetReadMode(ControllerContext);
+#endif
             NVTLoadFirmwareFile(ControllerContext->FxDevice, SpbContext);
 
             WdfWaitLockRelease(ControllerContext->ControllerLock);
