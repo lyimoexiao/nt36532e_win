@@ -86,49 +86,121 @@ static inline int MuyuDistanceSquared(int deltaX, int deltaY)
     return deltaX * deltaX + deltaY * deltaY;
 }
 
+enum { MuyuNoMatch = 100000000 };
+
+static inline int MuyuMatchCost(const MUYU_POINT *previous, const MUYU_POINT *next,
+                                unsigned dropped, int sameCount)
+{
+    int deltaX = next->horizontal - previous->horizontal;
+    int deltaY = next->vertical - previous->vertical;
+    int distance = MuyuDistanceSquared(deltaX, deltaY);
+    if (next->weak)
+        return distance < 200 * 200 ? distance : MuyuNoMatch;
+    unsigned gap = dropped + previous->missed;
+    if (!previous->stable || previous->weak || gap > 1 || (!previous->stepX && !previous->stepY))
+        return distance < 800 * 800 ? distance : MuyuNoMatch;
+    int frames = gap ? 2 : 1;
+    int residual = MuyuDistanceSquared(deltaX - frames * previous->stepX, deltaY - frames * previous->stepY);
+    if (distance >= 800 * 800 &&
+        (!sameCount || residual >= 160 * 160 || distance >= (gap ? 1600 * 1600 : 960 * 960)))
+        return MuyuNoMatch;
+    return residual + distance / 64;
+}
+
+static inline void MuyuAssign(int costs[][MUYU_CONTACTS], unsigned size, unsigned owners[])
+{
+    int rowCost[MUYU_CONTACTS + 1] = {0}, columnCost[MUYU_CONTACTS + 1] = {0};
+    for (unsigned row = 1; row <= size; ++row) {
+        unsigned path[MUYU_CONTACTS + 1], used = 0, column = 0;
+        int minimum[MUYU_CONTACTS + 1];
+        owners[0] = row;
+        for (unsigned index = 1; index <= size; ++index)
+            minimum[index] = 2 * MuyuNoMatch;
+        do {
+            used |= 1U << column;
+            unsigned current = owners[column], next = 0;
+            int delta = 2 * MuyuNoMatch;
+            for (unsigned index = 1; index <= size; ++index) {
+                if (used & (1U << index))
+                    continue;
+                int reduced = costs[current - 1][index - 1] - rowCost[current] - columnCost[index];
+                if (reduced < minimum[index]) {
+                    minimum[index] = reduced;
+                    path[index] = column;
+                }
+                if (minimum[index] < delta) {
+                    delta = minimum[index];
+                    next = index;
+                }
+            }
+            for (unsigned index = 0; index <= size; ++index) {
+                if (used & (1U << index)) {
+                    rowCost[owners[index]] += delta;
+                    columnCost[index] -= delta;
+                } else {
+                    minimum[index] -= delta;
+                }
+            }
+            column = next;
+        } while (owners[column]);
+        do {
+            unsigned prior = path[column];
+            owners[column] = owners[prior];
+            column = prior;
+        } while (column);
+    }
+}
+
 static inline void MuyuTrack(MUYU_MATRIX *matrix, MUYU_POINT contacts[], unsigned count, unsigned dropped)
 {
     unsigned reserved = 0, matched = 0;
     for (unsigned slot = 0; slot < MUYU_CONTACTS; ++slot)
         if (matrix->slots[slot].active)
             reserved |= 1U << slot;
-    for (int weak = 0; weak <= 1; ++weak) {
-        for (;;) {
-            int best = weak ? 200 * 200 : 800 * 800;
-            unsigned selected = MUYU_CONTACTS, nearest = count;
-            for (unsigned slot = 0; slot < MUYU_CONTACTS; ++slot) {
-                MUYU_POINT *previous = &matrix->slots[slot];
-                if (!previous->active || (matched & (1U << slot)) || (weak && previous->weak >= 2))
-                    continue;
-                for (unsigned index = 0; index < count; ++index) {
-                    if (!contacts[index].active || contacts[index].weak != weak)
-                        continue;
-                    int deltaX = contacts[index].horizontal - previous->horizontal;
-                    int deltaY = contacts[index].vertical - previous->vertical;
-                    int distance = MuyuDistanceSquared(deltaX, deltaY);
-                    int resume = !weak && distance >= 800 * 800 && distance < 1600 * 1600 &&
-                        count == 1 && reserved == (1U << slot) && previous->stable && !previous->weak &&
-                        dropped + previous->missed == 1 &&
-                        MuyuDistanceSquared(deltaX - 2 * previous->stepX, deltaY - 2 * previous->stepY) < 160 * 160;
-                    if (distance < best || resume) {
-                        selected = slot;
-                        nearest = index;
-                        best = distance;
-                    }
-                }
-            }
-            if (nearest == count)
-                break;
+    for (int weak = 0; weak <= 1 && count && matched != reserved; ++weak) {
+        unsigned slots[MUYU_CONTACTS], candidates[MUYU_CONTACTS], rows = 0, columns = 0;
+        for (unsigned index = 0; index < count; ++index)
+            if (contacts[index].active && contacts[index].weak == weak)
+                candidates[columns++] = index;
+        if (!columns)
+            continue;
+        for (unsigned slot = 0; slot < MUYU_CONTACTS; ++slot)
+            if (((reserved & ~matched) & (1U << slot)) && (!weak || matrix->slots[slot].weak < 2))
+                slots[rows++] = slot;
+        if (!rows)
+            continue;
+        unsigned size = rows > columns ? rows : columns;
+        int costs[MUYU_CONTACTS][MUYU_CONTACTS];
+        unsigned owners[MUYU_CONTACTS + 1] = {0};
+        for (unsigned row = 0; row < size; ++row)
+            for (unsigned column = 0; column < size; ++column)
+                costs[row][column] = row < rows && column < columns ?
+                    MuyuMatchCost(&matrix->slots[slots[row]], &contacts[candidates[column]],
+                                  dropped, rows == columns && columns == count) : MuyuNoMatch;
+        if (size == 1)
+            owners[1] = 1;
+        else
+            MuyuAssign(costs, size, owners);
+        for (unsigned column = 0; column < columns; ++column) {
+            unsigned row = owners[column + 1] - 1;
+            if (costs[row][column] == MuyuNoMatch)
+                continue;
+            unsigned selected = slots[row];
             MUYU_POINT *previous = &matrix->slots[selected];
-            MUYU_POINT *next = &contacts[nearest];
+            MUYU_POINT *next = &contacts[candidates[column]];
             int deltaX = next->horizontal - previous->horizontal;
             int deltaY = next->vertical - previous->vertical;
+            int best = MuyuDistanceSquared(deltaX, deltaY);
             int uninterrupted = !weak && !previous->weak && !dropped && !previous->missed;
             int moving = uninterrupted && best >= 8 * 8 &&
                 MuyuDistanceSquared(deltaX - previous->stepX, deltaY - previous->stepY) <= best / 4;
             int gain = best > 48 * 48 || moving ? 4 : 3;
-            previous->stepX = uninterrupted ? deltaX : 0;
-            previous->stepY = uninterrupted ? deltaY : 0;
+            if (uninterrupted && previous->stable && best <= 2 * 2)
+                gain = 0;
+            int resumed = !weak && !previous->weak && previous->stable && dropped + previous->missed == 1 &&
+                MuyuDistanceSquared(deltaX - 2 * previous->stepX, deltaY - 2 * previous->stepY) < 160 * 160;
+            previous->stepX = uninterrupted && gain ? deltaX : resumed ? deltaX / 2 : 0;
+            previous->stepY = uninterrupted && gain ? deltaY : resumed ? deltaY / 2 : 0;
             previous->horizontal = ((4 - gain) * previous->horizontal + gain * next->horizontal + 2) / 4;
             previous->vertical = ((4 - gain) * previous->vertical + gain * next->vertical + 2) / 4;
             previous->stable = 1;
