@@ -56,11 +56,31 @@ Ft5xChangePage(
 
 static NTSTATUS MuyuReadFrame(FT5X_CONTROLLER_CONTEXT *controller, SPB_CONTEXT *bus)
 {
+    ULONG length = controller->ShortRun >= MUYU_SHORT_CONFIRM ? MUYU_SHORT_BYTES : MUYU_FRAME_BYTES;
     NTSTATUS status = nt36xxx_set_page(bus, EVENT_BUF_ADDR);
-    if (NT_SUCCESS(status))
-        status = SpbReadDataSynchronously(bus, 0, controller->EventBuffer, MUYU_FRAME_BYTES, TRUE);
-    if (NT_SUCCESS(status) && !MuyuValidHeader(controller->EventBuffer, MUYU_FRAME_BYTES))
+    controller->LastFrameBytes = 0;
+    if (NT_SUCCESS(status)) {
+        if (length == MUYU_SHORT_BYTES)
+            ++controller->ShortReads;
+        status = SpbReadDataSynchronously(bus, 0, controller->EventBuffer, length, TRUE);
+    }
+    if (NT_SUCCESS(status) && !MuyuValidHeader(controller->EventBuffer, length))
         status = STATUS_DEVICE_PROTOCOL_ERROR;
+    if (!NT_SUCCESS(status)) {
+        if (length == MUYU_SHORT_BYTES) {
+            ++controller->ShortFallbacks;
+            controller->LastShortStatus = (ULONG)status;
+        }
+        controller->ShortRun = 0;
+        return status;
+    }
+    controller->LastFrameBytes = length;
+    if (length == MUYU_FRAME_BYTES) {
+        if (!MuyuShortTouch(controller->EventBuffer))
+            controller->ShortRun = 0;
+        else if (controller->ShortRun < MUYU_SHORT_CONFIRM)
+            ++controller->ShortRun;
+    }
     return status;
 }
 
@@ -85,7 +105,7 @@ static void MuyuBeginContact(FT5X_CONTROLLER_CONTEXT *controller, int startup)
         controller->Matrix.calibration = calibration;
         RtlZeroMemory(controller->Matrix.slots, sizeof(controller->Matrix.slots));
         if (!startup)
-            MuyuDecode(&controller->Matrix, controller->EventBuffer, MUYU_FRAME_BYTES);
+            MuyuDecode(&controller->Matrix, controller->EventBuffer, controller->LastFrameBytes);
         MuyuRecord(L"CalApplied", 1);
     } else if (!startup && NT_SUCCESS(WdfRegistryQueryULong(key, &request, &target)) && target >= 1 && target <= 5) {
         controller->CalTarget = target;
@@ -141,6 +161,7 @@ Ft5xConfigureFunctions(
     KeDelayExecutionThread(KernelMode, TRUE, &delay);
 
 #ifdef MUYU_THP
+    controller->ShortRun = 0;
     NTSTATUS status = nt36xxx_eng_reset(SpbContext);
     if (!NT_SUCCESS(status))
         return status;

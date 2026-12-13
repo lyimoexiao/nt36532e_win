@@ -1,6 +1,8 @@
 #pragma once
 
 #define MUYU_FRAME_BYTES 5433
+#define MUYU_SHORT_BYTES (256U + 20U + 4U * 0x4bfU)
+#define MUYU_SHORT_CONFIRM 8U
 #define MUYU_COLUMNS 60
 #define MUYU_ROWS 40
 #define MUYU_CELLS (MUYU_COLUMNS * MUYU_ROWS)
@@ -74,9 +76,14 @@ typedef struct {
     unsigned lastChangeStep2;
 } MUYU_MATRIX;
 
+static inline int MuyuShortTouch(const unsigned char *frame)
+{
+    return frame[264] == 0xbf && frame[265] == 4 && !frame[266] && !frame[267] && frame[312] == 3;
+}
+
 static inline int MuyuValidHeader(const unsigned char *frame, unsigned length)
 {
-    if (length != MUYU_FRAME_BYTES || frame[256] != 0xa5 || frame[257] != 0x61)
+    if ((length != MUYU_FRAME_BYTES && length != MUYU_SHORT_BYTES) || frame[256] != 0xa5 || frame[257] != 0x61)
         return 0;
     for (unsigned offset = 260; offset < 268; ++offset) {
         if (offset == 262 || offset == 263)
@@ -84,7 +91,7 @@ static inline int MuyuValidHeader(const unsigned char *frame, unsigned length)
         if ((frame[offset] ^ frame[offset + 8]) != 255)
             return 0;
     }
-    return 1;
+    return length == MUYU_FRAME_BYTES || MuyuShortTouch(frame);
 }
 
 static inline int MuyuHasPenPacket(const unsigned char *frame)
@@ -155,6 +162,8 @@ static inline int MuyuSingleMatch(const MUYU_POINT *previous, const MUYU_POINT *
     if (!next->weak && elapsedUs <= 120000) {
         int radius = (int)(elapsedUs * (gap ? 12 : 20) / 1000);
         int cap = gap ? 960 : 864;
+        if (previous->missed && !dropped && !previous->stable && !previous->weak && !step)
+            cap = 1024;
         if (radius > cap)
             radius = cap;
         if (distance <= radius * radius)

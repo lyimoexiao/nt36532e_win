@@ -29,6 +29,8 @@
 #include <driver.tmh>
 
 #ifdef MUYU_THP
+static WDFKEY MuyuParameters;
+
 static VOID MuyuWriteParameter(PDRIVER_OBJECT DriverObject, PCWSTR Name, ULONG Value)
 {
     HANDLE key;
@@ -43,15 +45,17 @@ static VOID MuyuWriteParameter(PDRIVER_OBJECT DriverObject, PCWSTR Name, ULONG V
 
 VOID MuyuRecord(PCWSTR Name, ULONG Value)
 {
-    WDFKEY key;
+    WDFKEY key = MuyuParameters;
     UNICODE_STRING field;
-    if (KeGetCurrentIrql() == PASSIVE_LEVEL &&
-        NT_SUCCESS(WdfDriverOpenParametersRegistryKey(WdfGetDriver(), KEY_SET_VALUE,
-            WDF_NO_OBJECT_ATTRIBUTES, &key))) {
-        RtlInitUnicodeString(&field, Name);
-        WdfRegistryAssignULong(key, &field, Value);
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return;
+    if (!key && !NT_SUCCESS(WdfDriverOpenParametersRegistryKey(WdfGetDriver(), KEY_SET_VALUE,
+        WDF_NO_OBJECT_ATTRIBUTES, &key)))
+        return;
+    RtlInitUnicodeString(&field, Name);
+    WdfRegistryAssignULong(key, &field, Value);
+    if (!MuyuParameters)
         WdfRegistryClose(key);
-    }
 }
 #endif
 
@@ -115,8 +119,13 @@ Return Value:
 
 #ifdef MUYU_THP
     MuyuWriteParameter(DriverObject, L"Error", status);
-    if (NT_SUCCESS(status))
+    if (NT_SUCCESS(status)) {
+        WDFKEY key;
+        if (NT_SUCCESS(WdfDriverOpenParametersRegistryKey(WdfGetDriver(), KEY_SET_VALUE,
+            WDF_NO_OBJECT_ATTRIBUTES, &key)))
+            MuyuParameters = key;
         MuyuRecord(L"Load", 2);
+    }
 #endif
 
     if (!NT_SUCCESS(status))
@@ -374,5 +383,11 @@ Return Value:
 {
     PAGED_CODE();
 
+#ifdef MUYU_THP
+    if (MuyuParameters) {
+        WdfRegistryClose(MuyuParameters);
+        MuyuParameters = NULL;
+    }
+#endif
     WPP_CLEANUP(WdfDriverWdmGetDriverObject(Driver));
 }

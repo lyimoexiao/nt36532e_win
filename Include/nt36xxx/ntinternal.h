@@ -189,6 +189,11 @@ typedef struct _FT5X_CONTROLLER_CONTEXT
 #ifdef MUYU_THP
 	MUYU_MATRIX Matrix;
 	ULONG InvalidFrames;
+	ULONG ShortRun;
+	ULONG ShortReads;
+	ULONG ShortFallbacks;
+	ULONG LastShortStatus;
+	ULONG LastFrameBytes;
 	ULONG CalTarget;
 	ULONG CalSamples;
 	ULONG CalSumX;
