@@ -250,7 +250,10 @@ Return Value:
 #ifdef MUYU_THP
     WdfWaitLockAcquire(controller->ControllerLock, NULL);
     status = MuyuReadFrame(controller, SpbContext);
-    if (NT_SUCCESS(status) && MuyuDecode(&controller->Matrix, controller->EventBuffer, MUYU_FRAME_BYTES)) {
+    if (NT_SUCCESS(status) && MuyuHasPenPacket(controller->EventBuffer))
+        status = STATUS_NO_DATA_DETECTED;
+    if (NT_SUCCESS(status)) {
+        MuyuDecodeValid(&controller->Matrix, controller->EventBuffer, controller->InvalidFrames);
         controller->InvalidFrames = 0;
         MuyuSampleContact(controller);
         for (unsigned slot = 0; slot < MUYU_CONTACTS; ++slot) {
@@ -262,13 +265,15 @@ Return Value:
             }
         }
     } else {
-        controller->BadFrames++;
+        if (status != STATUS_NO_DATA_DETECTED)
+            controller->BadFrames++;
         if (controller->InvalidFrames < 3 && ++controller->InvalidFrames == 3) {
             RtlZeroMemory(controller->Matrix.slots, sizeof(controller->Matrix.slots));
             controller->ContactDown = FALSE;
             controller->CalTarget = 0;
-            status = STATUS_SUCCESS;
         }
+        if (controller->InvalidFrames >= 3 && controller->Matrix.hidSlots)
+            status = STATUS_SUCCESS;
     }
     WdfWaitLockRelease(controller->ControllerLock);
     return status;
@@ -425,6 +430,10 @@ TchServiceObjectInterrupts(
 
       RtlZeroMemory(&data, sizeof(data));
 
+#ifdef MUYU_THP
+      ControllerContext->Matrix.hidSlots = ReportContext->Cache.SlotValid;
+#endif
+
       //
       // See if new touch data is available
       //
@@ -451,6 +460,10 @@ TchServiceObjectInterrupts(
 
       if (!NT_SUCCESS(status))
       {
+#ifdef MUYU_THP
+            if (status != STATUS_NO_DATA_DETECTED)
+                  ControllerContext->ReportErrors++;
+#endif
             Trace(
                   TRACE_LEVEL_VERBOSE,
                   TRACE_SAMPLES,

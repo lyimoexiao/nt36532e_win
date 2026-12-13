@@ -4,13 +4,31 @@ The `muyu` branch adapts the driver for the Xiaomi Pad 7 Pro NT36532 over SPI.
 The ACPI device ID is `ACPI\NTTS3653` and the touch range is 3200 × 2136.
 Use `novatek_nt36532_o81_fw_tm.bin` from the Tianma variant's Android `odm`
 image. The ARM64 package builds against KMDF 1.33 for the muyu WinPE test.
-Build the SPI-only muyu DSDT and driver together. Define `MUYU_THP` for
+Build the muyu DSDT and SPI4 controller together. Define `MUYU_THP` for
 all driver sources, as in `tools/build_muyu_touch.ps1` in Mu-Silicium.
 This build uses a passive KMDF timer in D0. It requires the NT36532E
 chip ID and a valid matrix header during startup. The driver reads the
 60 by 40 matrix described in the `zeroHYH/muyu-mainline` touchscreen patch,
 estimates finger positions and tracks up to ten contacts. Pen input is
 disabled in this mode. GPIO SPI and basic touch worked on the THP8 PE.
+
+### THP13 candidate
+
+Version `22.39.13.0` rotates the 40-row raw matrix by 20 rows before
+clustering. `RawRowOffset=20` and `CalibrationVersion=2` identify this
+path. `CalMatrix` contains version 2, a reserved zero and six signed Q16
+affine coefficients. The driver still accepts a valid version 1 map with
+the old swap bit set and applies the affine coefficients only. It never
+rotates the matrix twice.
+
+The tracker reserves IDs awaiting a lift report and accounts for missed
+frames when matching moving contacts. After header validation, subtype
+`0x1D` at event offset 312 skips finger decoding. Three consecutive
+missed or pen frames release prior contacts. A failed lift is retried
+until the HID cache acknowledges it. These paths have offline coverage.
+Touch timing and continuity need validation on the tablet.
+
+### Earlier calibration builds
 
 Version 22.39.10.253 reports the last coordinates on finger lift, contact
 IDs 0 through 9 and a 239 by 163 mm panel. It advertises `CalibrationVersion=1`

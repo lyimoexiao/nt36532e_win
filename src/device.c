@@ -130,13 +130,15 @@ VOID MuyuPollTouch(WDFTIMER Timer)
     ULONG64 counter;
     ULONGLONG now = KeQueryInterruptTimePrecise(&counter);
     controller->Polls++;
-    if (controller->ContactDown && controller->LastContact) {
-        controller->ActiveTime += now - controller->LastContact;
-        controller->ActiveIntervals++;
+    if (!controller->ContactDown) {
+        controller->LastContact = 0;
+    } else if (NT_SUCCESS(status)) {
+        if (controller->LastContact) {
+            controller->ActiveTime += now - controller->LastContact;
+            controller->ActiveIntervals++;
+        }
+        controller->LastContact = now;
     }
-    controller->LastContact = controller->ContactDown ? now : 0;
-    if (!controller->InvalidFrames && !NT_SUCCESS(status) && status != STATUS_NO_DATA_DETECTED)
-        controller->ReportErrors++;
     if (now - controller->LastStats >= 30000000ULL) {
         controller->LastStats = now;
         MuyuRecord(L"Polls", controller->Polls);
@@ -220,7 +222,8 @@ Return Value:
         controller->ContactDown = FALSE;
         controller->InvalidFrames = 0;
         RtlZeroMemory(controller->Matrix.slots, sizeof(controller->Matrix.slots));
-        MuyuRecord(L"CalibrationVersion", 1);
+        MuyuRecord(L"CalibrationVersion", MUYU_CALIBRATION_VERSION);
+        MuyuRecord(L"RawRowOffset", MUYU_ROWS / 2);
         MuyuRecord(L"Stage", 12);
         InterlockedExchange(&devContext->PollEnabled, 1);
         WdfTimerStart(devContext->PollTimer, WDF_REL_TIMEOUT_IN_MS(16));

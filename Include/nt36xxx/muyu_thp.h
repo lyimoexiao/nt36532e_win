@@ -7,6 +7,7 @@
 #define MUYU_CONTACTS 10
 #define MUYU_WIDTH 3200
 #define MUYU_HEIGHT 2136
+#define MUYU_CALIBRATION_VERSION 2
 
 typedef struct {
     int version;
@@ -24,7 +25,8 @@ static inline int MuyuAxis(const int axis[3], int horizontal, int vertical, int 
 
 static inline int MuyuValidCalibration(const MUYU_CALIBRATION *calibration)
 {
-    if (calibration->version != 1 || (unsigned)calibration->swapHalves > 1)
+    if (!(calibration->version == 1 && calibration->swapHalves == 1) &&
+        !(calibration->version == MUYU_CALIBRATION_VERSION && calibration->swapHalves == 0))
         return 0;
     for (int index = 0; index < 2; ++index) {
         if (calibration->horizontal[index] < -131072 || calibration->horizontal[index] > 131072 ||
@@ -47,6 +49,8 @@ typedef struct {
     int stable;
     int missed;
     int weak;
+    int stepX;
+    int stepY;
 } MUYU_POINT;
 
 typedef struct {
@@ -54,6 +58,7 @@ typedef struct {
     unsigned short weights[MUYU_CELLS];
     MUYU_POINT slots[MUYU_CONTACTS];
     MUYU_CALIBRATION calibration;
+    unsigned hidSlots;
     unsigned bridged;
     unsigned continued;
 } MUYU_MATRIX;
@@ -71,7 +76,17 @@ static inline int MuyuValidHeader(const unsigned char *frame, unsigned length)
     return 1;
 }
 
-static inline void MuyuTrack(MUYU_MATRIX *matrix, MUYU_POINT contacts[], unsigned count)
+static inline int MuyuHasPenPacket(const unsigned char *frame)
+{
+    return frame[256 + 56] == 0x1d;
+}
+
+static inline int MuyuDistanceSquared(int deltaX, int deltaY)
+{
+    return deltaX * deltaX + deltaY * deltaY;
+}
+
+static inline void MuyuTrack(MUYU_MATRIX *matrix, MUYU_POINT contacts[], unsigned count, unsigned dropped)
 {
     unsigned reserved = 0, matched = 0;
     for (unsigned slot = 0; slot < MUYU_CONTACTS; ++slot)
@@ -90,8 +105,12 @@ static inline void MuyuTrack(MUYU_MATRIX *matrix, MUYU_POINT contacts[], unsigne
                         continue;
                     int deltaX = contacts[index].horizontal - previous->horizontal;
                     int deltaY = contacts[index].vertical - previous->vertical;
-                    int distance = deltaX * deltaX + deltaY * deltaY;
-                    if (distance < best) {
+                    int distance = MuyuDistanceSquared(deltaX, deltaY);
+                    int resume = !weak && distance >= 800 * 800 && distance < 1600 * 1600 &&
+                        count == 1 && reserved == (1U << slot) && previous->stable && !previous->weak &&
+                        dropped + previous->missed == 1 &&
+                        MuyuDistanceSquared(deltaX - 2 * previous->stepX, deltaY - 2 * previous->stepY) < 160 * 160;
+                    if (distance < best || resume) {
                         selected = slot;
                         nearest = index;
                         best = distance;
@@ -102,7 +121,14 @@ static inline void MuyuTrack(MUYU_MATRIX *matrix, MUYU_POINT contacts[], unsigne
                 break;
             MUYU_POINT *previous = &matrix->slots[selected];
             MUYU_POINT *next = &contacts[nearest];
-            int gain = best > 48 * 48 ? 4 : 3;
+            int deltaX = next->horizontal - previous->horizontal;
+            int deltaY = next->vertical - previous->vertical;
+            int uninterrupted = !weak && !previous->weak && !dropped && !previous->missed;
+            int moving = uninterrupted && best >= 8 * 8 &&
+                MuyuDistanceSquared(deltaX - previous->stepX, deltaY - previous->stepY) <= best / 4;
+            int gain = best > 48 * 48 || moving ? 4 : 3;
+            previous->stepX = uninterrupted ? deltaX : 0;
+            previous->stepY = uninterrupted ? deltaY : 0;
             previous->horizontal = ((4 - gain) * previous->horizontal + gain * next->horizontal + 2) / 4;
             previous->vertical = ((4 - gain) * previous->vertical + gain * next->vertical + 2) / 4;
             previous->stable = 1;
@@ -115,10 +141,11 @@ static inline void MuyuTrack(MUYU_MATRIX *matrix, MUYU_POINT contacts[], unsigne
         }
     }
     unsigned freeSlot = 0, added = 0;
+    unsigned unavailable = reserved | matrix->hidSlots;
     for (unsigned index = 0; index < count; ++index) {
         if (!contacts[index].active || contacts[index].weak)
             continue;
-        while (freeSlot < MUYU_CONTACTS && (reserved & (1U << freeSlot)))
+        while (freeSlot < MUYU_CONTACTS && (unavailable & (1U << freeSlot)))
             ++freeSlot;
         if (freeSlot < MUYU_CONTACTS) {
             matrix->slots[freeSlot++] = contacts[index];
@@ -129,32 +156,47 @@ static inline void MuyuTrack(MUYU_MATRIX *matrix, MUYU_POINT contacts[], unsigne
         if (!((reserved & ~matched) & (1U << slot)))
             continue;
         MUYU_POINT *previous = &matrix->slots[slot];
-        if (matrix->calibration.version && !added && previous->stable && !previous->missed)
+        if (!added && previous->stable && !previous->missed) {
             previous->missed = 1;
-        else
+            if (dropped)
+                previous->stepX = previous->stepY = 0;
+        } else {
             previous->active = 0;
+        }
     }
 }
 
-static inline int MuyuDecode(MUYU_MATRIX *matrix, const unsigned char *frame, unsigned length)
+static inline void MuyuDecodeValid(MUYU_MATRIX *matrix, const unsigned char *frame, unsigned dropped)
 {
-    if (!MuyuValidHeader(frame, length))
-        return 0;
     MUYU_POINT contacts[MUYU_CONTACTS] = {0};
     unsigned count = 0;
-    for (unsigned cell = 0; cell < MUYU_CELLS; ++cell) {
-        unsigned source = matrix->calibration.swapHalves ? (cell + MUYU_CELLS / 2) % MUYU_CELLS : cell;
-        const unsigned char *sample = frame + 320 + source * 2;
-        int level = (short)(sample[0] | (sample[1] << 8)) - 10000;
-        matrix->weights[cell] = level >= 120 ? (unsigned short)(level - 60) : 0;
+    unsigned first = 0, end = 0;
+    for (unsigned row = 0; row < MUYU_ROWS; ++row) {
+        unsigned sourceRow = (row + MUYU_ROWS / 2) % MUYU_ROWS;
+        const unsigned char *samples = frame + 320 + sourceRow * MUYU_COLUMNS * 2;
+        unsigned short peak = 0;
+        for (unsigned column = 0; column < MUYU_COLUMNS; ++column) {
+            const unsigned char *sample = samples + column * 2;
+            int level = (short)(sample[0] | (sample[1] << 8)) - 10000;
+            unsigned short weight = level >= 120 ? (unsigned short)(level - 60) : 0;
+            matrix->weights[row * MUYU_COLUMNS + column] = weight;
+            if (weight > peak)
+                peak = weight;
+        }
+        if (peak >= 120) {
+            if (!end)
+                first = row * MUYU_COLUMNS;
+            end = (row + 1) * MUYU_COLUMNS;
+        }
     }
     int follow = 0;
     for (unsigned slot = 0; slot < MUYU_CONTACTS; ++slot)
         follow |= matrix->slots[slot].active;
-    unsigned scans = matrix->calibration.version && follow ? 2 : 1;
-    for (unsigned scan = 0; scan < MUYU_CELLS * scans && count < MUYU_CONTACTS; ++scan) {
-        unsigned seed = scan % MUYU_CELLS;
-        int weak = scan >= MUYU_CELLS;
+    unsigned scans = follow ? 2 : 1;
+    unsigned span = end - first;
+    for (unsigned scan = 0; scan < span * scans && count < MUYU_CONTACTS; ++scan) {
+        int weak = scan >= span;
+        unsigned seed = first + (weak ? scan - span : scan);
         if (matrix->weights[seed] < (weak ? 120 : 220))
             continue;
         unsigned head = 0, tail = 1;
@@ -192,6 +234,13 @@ static inline int MuyuDecode(MUYU_MATRIX *matrix, const unsigned char *frame, un
         contact->active = 1;
         contact->weak = weak;
     }
-    MuyuTrack(matrix, contacts, count);
+    MuyuTrack(matrix, contacts, count, dropped);
+}
+
+static inline int MuyuDecode(MUYU_MATRIX *matrix, const unsigned char *frame, unsigned length)
+{
+    if (!MuyuValidHeader(frame, length) || MuyuHasPenPacket(frame))
+        return 0;
+    MuyuDecodeValid(matrix, frame, 0);
     return 1;
 }
