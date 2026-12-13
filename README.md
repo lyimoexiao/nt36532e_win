@@ -12,6 +12,31 @@ chip ID and a valid matrix header during startup. The driver reads the
 estimates finger positions and tracks up to ten contacts. Pen input is
 disabled in this mode. GPIO SPI and basic touch worked on the THP8 PE.
 
+### THP16 single-finger recovery
+
+Version `22.39.16.0` can keep a new contact through one empty matrix
+within 75 ms of touch-down. A second consecutive empty matrix releases
+the contact. For strong samples up to 120 ms apart, the tracker can
+retain the ID through a turn even before it has a reliable direction.
+This check uses a time-dependent radius capped at 864 pixels for adjacent
+samples and 960 pixels across one missed sample. A separate motion check
+handles fast reversals. Weak samples can follow established motion across
+a single gap when they agree with the predicted position. They cannot
+start a contact.
+
+`GapMatches` counts single-finger matches across one missed or invalid
+sample. `OnsetRecoveries` counts the subset recovered before the contact
+was stable. On an ID change, `LastChangeStep2` records the squared length
+of the previous movement in pixels. `LastChangeFlags` stores the number
+of invalid frames in bits 0–1. Bits 2, 3 and 4 indicate a missed sample,
+a stable contact and a weak contact, respectively.
+
+Offline replay covered 928 trajectories, including a 92,397 µs gap with
+a displacement of (732, 334) pixels. The signed ARM64 decoder matched
+the compiled C model for all ten slots across 6,293 polls. The gap and
+distance came from tablet diagnostics. The replay direction was synthetic.
+Check fast turns, quick retaps and weak touches on the panel.
+
 ### THP15 single-finger tracking
 
 Version `22.39.15.0` keeps the THP14 joint assignment for multiple

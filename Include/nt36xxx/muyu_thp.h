@@ -68,6 +68,10 @@ typedef struct {
     unsigned lastChangeUs;
     unsigned lastChangeDistance2;
     unsigned emptyLifts;
+    unsigned gapMatches;
+    unsigned onsetRecoveries;
+    unsigned lastChangeFlags;
+    unsigned lastChangeStep2;
 } MUYU_MATRIX;
 
 static inline int MuyuValidHeader(const unsigned char *frame, unsigned length)
@@ -128,24 +132,50 @@ static inline int MuyuSingleMatch(const MUYU_POINT *previous, const MUYU_POINT *
     int deltaY = next->vertical - previous->vertical;
     int distance = MuyuDistanceSquared(deltaX, deltaY);
     int step = MuyuDistanceSquared(previous->stepX, previous->stepY);
-    int limit = (int)(elapsedUs * 30 / 1000);
+    int limit = (int)((elapsedUs * 30 + 999) / 1000);
     int maximum = gap ? 2240 : 1440;
     if (limit > maximum)
         limit = maximum;
     if (distance > limit * limit)
         return MuyuNoMatch;
+    long long forward = deltaX * previous->stepX + deltaY * previous->stepY;
+    long long side = deltaX * previous->stepY - deltaY * previous->stepX;
+    if (side < 0)
+        side = -side;
+    if (next->weak && previous->stable && !previous->weak && elapsedUs <= 120000) {
+        if ((gap || elapsedUs >= 75000) && step >= 80 * 80 && distance <= 864 * 864) {
+            int residual = MuyuDistanceSquared(deltaX - 2 * previous->stepX, deltaY - 2 * previous->stepY);
+            if (residual <= 160 * 160 && residual <= step / 4)
+                return distance;
+        }
+        if (!gap && step >= 48 * 48 && distance <= 480 * 480 &&
+            forward > 0 && 3 * side * side <= forward * forward)
+            return distance;
+    }
+    if (!next->weak && elapsedUs <= 120000) {
+        int radius = (int)(elapsedUs * (gap ? 12 : 20) / 1000);
+        int cap = gap ? 960 : 864;
+        if (radius > cap)
+            radius = cap;
+        if (distance <= radius * radius)
+            return distance;
+    }
     if (!previous->stable || step < 80 * 80)
         return gap || previous->weak || next->weak ? MuyuNoMatch : distance;
 
-    long long forward = deltaX * previous->stepX + deltaY * previous->stepY;
-    long long side = deltaX * previous->stepY - deltaY * previous->stepX;
-    if (forward <= 0 || side * side * (gap ? 4 : 1) > forward * forward)
+    int halfCell = (MUYU_WIDTH + MUYU_COLUMNS) / (2 * MUYU_COLUMNS);
+    if (!next->weak && !previous->weak && forward < 0 &&
+        distance <= (gap ? 1056 * 1056 : 960 * 960) &&
+        MuyuDistanceSquared(deltaX + previous->stepX, deltaY + previous->stepY) <= 4 * halfCell * halfCell)
+        return distance;
+    long long excess = side * (gap ? 2 : 1) - forward;
+    if (forward <= 0 || (excess > 0 && (next->weak || excess * excess > (long long)halfCell * halfCell * step)))
         return MuyuNoMatch;
     if (next->weak) {
         int error = MuyuDistanceSquared(deltaX - previous->stepX, deltaY - previous->stepY);
         if (gap || error > step / 4)
             return MuyuNoMatch;
-    } else if (gap && (previous->weak || (distance > 1344 * 1344 && distance > 8 * step))) {
+    } else if (gap && (previous->weak || (distance > (1344 + halfCell) * (1344 + halfCell) && distance > 8 * step))) {
         return MuyuNoMatch;
     }
     return distance;
@@ -243,6 +273,11 @@ static inline void MuyuTrack(MUYU_MATRIX *matrix, MUYU_POINT contacts[], unsigne
             int best = MuyuDistanceSquared(deltaX, deltaY);
             if (single && best >= 800 * 800)
                 ++matrix->fastMatches;
+            if (single && dropped + previous->missed == 1) {
+                ++matrix->gapMatches;
+                if (!previous->stable)
+                    ++matrix->onsetRecoveries;
+            }
             int uninterrupted = !weak && !previous->weak && !dropped && !previous->missed;
             int moving = uninterrupted && best >= 8 * 8 &&
                 MuyuDistanceSquared(deltaX - previous->stepX, deltaY - previous->stepY) <= best / 4;
@@ -252,7 +287,7 @@ static inline void MuyuTrack(MUYU_MATRIX *matrix, MUYU_POINT contacts[], unsigne
             int resumed = !weak && !previous->weak && previous->stable && dropped + previous->missed == 1 &&
                 MuyuDistanceSquared(deltaX - 2 * previous->stepX, deltaY - 2 * previous->stepY) < 160 * 160;
             int follow = single && !dropped && !previous->missed && (!weak || best >= 200 * 200);
-            int recovered = single && !weak && dropped + previous->missed == 1 && best >= 800 * 800;
+            int recovered = single && dropped + previous->missed == 1 && best >= 800 * 800;
             int divisor = (uninterrupted || follow) && gain ? 1 : (resumed || recovered ? 2 : 0);
             previous->stepX = divisor ? deltaX / divisor : 0;
             previous->stepY = divisor ? deltaY / divisor : 0;
@@ -283,7 +318,9 @@ static inline void MuyuTrack(MUYU_MATRIX *matrix, MUYU_POINT contacts[], unsigne
         if (!((reserved & ~matched) & (1U << slot)))
             continue;
         MUYU_POINT *previous = &matrix->slots[slot];
-        if (!added && previous->stable && !previous->missed) {
+        int onset = !count && !(reserved & (reserved - 1)) && !dropped &&
+            matrix->elapsedUs && matrix->elapsedUs <= 75000;
+        if (!added && (previous->stable || onset) && !previous->missed) {
             previous->missed = 1;
             if (dropped)
                 previous->stepX = previous->stepY = 0;
@@ -293,6 +330,9 @@ static inline void MuyuTrack(MUYU_MATRIX *matrix, MUYU_POINT contacts[], unsigne
                 matrix->lastChangeUs = matrix->elapsedUs;
                 matrix->lastChangeDistance2 = MuyuDistanceSquared(contacts[0].horizontal - previous->horizontal,
                                                                   contacts[0].vertical - previous->vertical);
+                matrix->lastChangeStep2 = MuyuDistanceSquared(previous->stepX, previous->stepY);
+                matrix->lastChangeFlags = dropped | (previous->missed ? 4U : 0U) |
+                    (previous->stable ? 8U : 0U) | (previous->weak ? 16U : 0U);
             }
             if (!count)
                 ++matrix->emptyLifts;

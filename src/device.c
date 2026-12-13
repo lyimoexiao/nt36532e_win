@@ -154,6 +154,10 @@ VOID MuyuPollTouch(WDFTIMER Timer)
         MuyuRecord(L"IdChanges", controller->Matrix.replacements);
         MuyuRecord(L"LastChangeUs", controller->Matrix.lastChangeUs);
         MuyuRecord(L"LastChangeDistance2", controller->Matrix.lastChangeDistance2);
+        MuyuRecord(L"LastChangeFlags", controller->Matrix.lastChangeFlags);
+        MuyuRecord(L"LastChangeStep2", controller->Matrix.lastChangeStep2);
+        MuyuRecord(L"GapMatches", controller->Matrix.gapMatches);
+        MuyuRecord(L"OnsetRecoveries", controller->Matrix.onsetRecoveries);
         MuyuRecord(L"EmptyLifts", controller->Matrix.emptyLifts);
         MuyuRecord(L"ForcedLifts", controller->ForcedLifts);
         MuyuRecord(L"MaxActiveUs", controller->MaxActiveUs);
