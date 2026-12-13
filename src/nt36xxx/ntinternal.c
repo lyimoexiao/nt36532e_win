@@ -250,15 +250,25 @@ Return Value:
 #ifdef MUYU_THP
     WdfWaitLockAcquire(controller->ControllerLock, NULL);
     status = MuyuReadFrame(controller, SpbContext);
-    if (NT_SUCCESS(status) && MuyuHasPenPacket(controller->EventBuffer))
+    if (NT_SUCCESS(status) && MuyuHasPenPacket(controller->EventBuffer)) {
+        ++controller->PenFrames;
         status = STATUS_NO_DATA_DETECTED;
+    }
     if (NT_SUCCESS(status)) {
+        ULONG64 counter;
+        ULONGLONG now = KeQueryInterruptTimePrecise(&counter);
+        ULONGLONG elapsed = controller->LastSample ? (now - controller->LastSample) / 10 : 0;
+        controller->Matrix.elapsedUs = elapsed > 0xffffffffULL ? 0xffffffffU : (ULONG)elapsed;
         MuyuDecodeValid(&controller->Matrix, controller->EventBuffer, controller->InvalidFrames);
         controller->InvalidFrames = 0;
         MuyuSampleContact(controller);
+        if (!controller->ContactDown)
+            controller->LastSample = 0;
         for (unsigned slot = 0; slot < MUYU_CONTACTS; ++slot) {
             MUYU_POINT *contact = &controller->Matrix.slots[slot];
             if (contact->active) {
+                if (!contact->missed)
+                    controller->LastSample = now;
                 Data->States[slot] = OBJECT_STATE_FINGER_PRESENT_WITH_ACCURATE_POS;
                 Data->Positions[slot].X = contact->horizontal;
                 Data->Positions[slot].Y = contact->vertical;
@@ -268,6 +278,9 @@ Return Value:
         if (status != STATUS_NO_DATA_DETECTED)
             controller->BadFrames++;
         if (controller->InvalidFrames < 3 && ++controller->InvalidFrames == 3) {
+            if (controller->ContactDown)
+                ++controller->ForcedLifts;
+            controller->LastSample = 0;
             RtlZeroMemory(controller->Matrix.slots, sizeof(controller->Matrix.slots));
             controller->ContactDown = FALSE;
             controller->CalTarget = 0;

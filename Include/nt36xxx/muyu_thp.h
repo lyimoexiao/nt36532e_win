@@ -8,6 +8,7 @@
 #define MUYU_WIDTH 3200
 #define MUYU_HEIGHT 2136
 #define MUYU_CALIBRATION_VERSION 2
+#define MUYU_STALE_US 150000U
 
 typedef struct {
     int version;
@@ -61,6 +62,12 @@ typedef struct {
     unsigned hidSlots;
     unsigned bridged;
     unsigned continued;
+    unsigned elapsedUs;
+    unsigned fastMatches;
+    unsigned replacements;
+    unsigned lastChangeUs;
+    unsigned lastChangeDistance2;
+    unsigned emptyLifts;
 } MUYU_MATRIX;
 
 static inline int MuyuValidHeader(const unsigned char *frame, unsigned length)
@@ -105,6 +112,43 @@ static inline int MuyuMatchCost(const MUYU_POINT *previous, const MUYU_POINT *ne
         (!sameCount || residual >= 160 * 160 || distance >= (gap ? 1600 * 1600 : 960 * 960)))
         return MuyuNoMatch;
     return residual + distance / 64;
+}
+
+static inline int MuyuSingleMatch(const MUYU_POINT *previous, const MUYU_POINT *next,
+                                  unsigned dropped, unsigned elapsedUs)
+{
+    if (elapsedUs > MUYU_STALE_US)
+        return MuyuNoMatch;
+    int cost = MuyuMatchCost(previous, next, dropped, 1);
+    unsigned gap = dropped + previous->missed;
+    if (cost != MuyuNoMatch || !elapsedUs || gap > 1)
+        return cost;
+
+    int deltaX = next->horizontal - previous->horizontal;
+    int deltaY = next->vertical - previous->vertical;
+    int distance = MuyuDistanceSquared(deltaX, deltaY);
+    int step = MuyuDistanceSquared(previous->stepX, previous->stepY);
+    int limit = (int)(elapsedUs * 30 / 1000);
+    int maximum = gap ? 2240 : 1440;
+    if (limit > maximum)
+        limit = maximum;
+    if (distance > limit * limit)
+        return MuyuNoMatch;
+    if (!previous->stable || step < 80 * 80)
+        return gap || previous->weak || next->weak ? MuyuNoMatch : distance;
+
+    long long forward = deltaX * previous->stepX + deltaY * previous->stepY;
+    long long side = deltaX * previous->stepY - deltaY * previous->stepX;
+    if (forward <= 0 || side * side * (gap ? 4 : 1) > forward * forward)
+        return MuyuNoMatch;
+    if (next->weak) {
+        int error = MuyuDistanceSquared(deltaX - previous->stepX, deltaY - previous->stepY);
+        if (gap || error > step / 4)
+            return MuyuNoMatch;
+    } else if (gap && (previous->weak || (distance > 1344 * 1344 && distance > 8 * step))) {
+        return MuyuNoMatch;
+    }
+    return distance;
 }
 
 static inline void MuyuAssign(int costs[][MUYU_CONTACTS], unsigned size, unsigned owners[])
@@ -157,6 +201,7 @@ static inline void MuyuTrack(MUYU_MATRIX *matrix, MUYU_POINT contacts[], unsigne
     for (unsigned slot = 0; slot < MUYU_CONTACTS; ++slot)
         if (matrix->slots[slot].active)
             reserved |= 1U << slot;
+    int single = count == 1 && reserved && !(reserved & (reserved - 1));
     for (int weak = 0; weak <= 1 && count && matched != reserved; ++weak) {
         unsigned slots[MUYU_CONTACTS], candidates[MUYU_CONTACTS], rows = 0, columns = 0;
         for (unsigned index = 0; index < count; ++index)
@@ -172,11 +217,16 @@ static inline void MuyuTrack(MUYU_MATRIX *matrix, MUYU_POINT contacts[], unsigne
         unsigned size = rows > columns ? rows : columns;
         int costs[MUYU_CONTACTS][MUYU_CONTACTS];
         unsigned owners[MUYU_CONTACTS + 1] = {0};
-        for (unsigned row = 0; row < size; ++row)
-            for (unsigned column = 0; column < size; ++column)
-                costs[row][column] = row < rows && column < columns ?
-                    MuyuMatchCost(&matrix->slots[slots[row]], &contacts[candidates[column]],
-                                  dropped, rows == columns && columns == count) : MuyuNoMatch;
+        if (single) {
+            costs[0][0] = MuyuSingleMatch(&matrix->slots[slots[0]], &contacts[candidates[0]],
+                                          dropped, matrix->elapsedUs);
+        } else {
+            for (unsigned row = 0; row < size; ++row)
+                for (unsigned column = 0; column < size; ++column)
+                    costs[row][column] = row < rows && column < columns ?
+                        MuyuMatchCost(&matrix->slots[slots[row]], &contacts[candidates[column]],
+                                      dropped, rows == columns && columns == count) : MuyuNoMatch;
+        }
         if (size == 1)
             owners[1] = 1;
         else
@@ -191,6 +241,8 @@ static inline void MuyuTrack(MUYU_MATRIX *matrix, MUYU_POINT contacts[], unsigne
             int deltaX = next->horizontal - previous->horizontal;
             int deltaY = next->vertical - previous->vertical;
             int best = MuyuDistanceSquared(deltaX, deltaY);
+            if (single && best >= 800 * 800)
+                ++matrix->fastMatches;
             int uninterrupted = !weak && !previous->weak && !dropped && !previous->missed;
             int moving = uninterrupted && best >= 8 * 8 &&
                 MuyuDistanceSquared(deltaX - previous->stepX, deltaY - previous->stepY) <= best / 4;
@@ -199,8 +251,11 @@ static inline void MuyuTrack(MUYU_MATRIX *matrix, MUYU_POINT contacts[], unsigne
                 gain = 0;
             int resumed = !weak && !previous->weak && previous->stable && dropped + previous->missed == 1 &&
                 MuyuDistanceSquared(deltaX - 2 * previous->stepX, deltaY - 2 * previous->stepY) < 160 * 160;
-            previous->stepX = uninterrupted && gain ? deltaX : resumed ? deltaX / 2 : 0;
-            previous->stepY = uninterrupted && gain ? deltaY : resumed ? deltaY / 2 : 0;
+            int follow = single && !dropped && !previous->missed && (!weak || best >= 200 * 200);
+            int recovered = single && !weak && dropped + previous->missed == 1 && best >= 800 * 800;
+            int divisor = (uninterrupted || follow) && gain ? 1 : (resumed || recovered ? 2 : 0);
+            previous->stepX = divisor ? deltaX / divisor : 0;
+            previous->stepY = divisor ? deltaY / divisor : 0;
             previous->horizontal = ((4 - gain) * previous->horizontal + gain * next->horizontal + 2) / 4;
             previous->vertical = ((4 - gain) * previous->vertical + gain * next->vertical + 2) / 4;
             previous->stable = 1;
@@ -233,6 +288,14 @@ static inline void MuyuTrack(MUYU_MATRIX *matrix, MUYU_POINT contacts[], unsigne
             if (dropped)
                 previous->stepX = previous->stepY = 0;
         } else {
+            if (added && single) {
+                ++matrix->replacements;
+                matrix->lastChangeUs = matrix->elapsedUs;
+                matrix->lastChangeDistance2 = MuyuDistanceSquared(contacts[0].horizontal - previous->horizontal,
+                                                                  contacts[0].vertical - previous->vertical);
+            }
+            if (!count)
+                ++matrix->emptyLifts;
             previous->active = 0;
         }
     }

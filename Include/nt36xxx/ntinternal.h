@@ -196,9 +196,13 @@ typedef struct _FT5X_CONTROLLER_CONTEXT
 	BOOLEAN ContactDown;
 	ULONG Polls;
 	ULONG BadFrames;
+	ULONG PenFrames;
 	ULONG ReportErrors;
+	ULONG ForcedLifts;
+	ULONG MaxActiveUs;
 	ULONG ActiveIntervals;
 	ULONGLONG ActiveTime;
+	ULONGLONG LastSample;
 	ULONGLONG LastContact;
 	ULONGLONG LastStats;
 #endif

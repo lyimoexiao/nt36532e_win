@@ -12,6 +12,29 @@ chip ID and a valid matrix header during startup. The driver reads the
 estimates finger positions and tracks up to ten contacts. Pen input is
 disabled in this mode. GPIO SPI and basic touch worked on the THP8 PE.
 
+### THP15 single-finger tracking
+
+Version `22.39.15.0` keeps the THP14 joint assignment for multiple
+contacts. For a single finger it measures elapsed time between real
+samples and allows fast starts and acceleration. Longer jumps require
+consistent direction once the finger has a motion history. One missed
+sample has a wider distance bound. A weak cluster can follow a moving
+finger for up to two frames and cannot start a contact. The tracker
+reports measured positions, with no synthetic intermediate points.
+
+The additional range is capped at 1440 pixels for adjacent samples and
+2240 pixels across one missed sample. A single-finger gap over 150 ms
+starts a new contact. Two taps with no intervening sample can still
+look like a swipe. Test both on the panel.
+
+The service parameters include `FastMatches` for retained single-finger
+IDs moving at least 800 pixels, `IdChanges` for single-finger replacements,
+`LastChangeUs` and `LastChangeDistance2` for the last such interval and
+squared distance. `EmptyLifts` counts releases on empty matrices, including
+ordinary lifts. `ForcedLifts` counts releases after three invalid or pen
+frames. `MaxActiveUs` records the longest gap between successful active
+reports. Counters are cumulative and published every three seconds.
+
 ### THP13 candidate
 
 Version `22.39.13.0` rotates the 40-row raw matrix by 20 rows before

@@ -134,7 +134,10 @@ VOID MuyuPollTouch(WDFTIMER Timer)
         controller->LastContact = 0;
     } else if (NT_SUCCESS(status)) {
         if (controller->LastContact) {
-            controller->ActiveTime += now - controller->LastContact;
+            ULONGLONG interval = now - controller->LastContact;
+            controller->ActiveTime += interval;
+            if (interval / 10 > controller->MaxActiveUs)
+                controller->MaxActiveUs = (ULONG)(interval / 10);
             controller->ActiveIntervals++;
         }
         controller->LastContact = now;
@@ -143,9 +146,17 @@ VOID MuyuPollTouch(WDFTIMER Timer)
         controller->LastStats = now;
         MuyuRecord(L"Polls", controller->Polls);
         MuyuRecord(L"BadFrames", controller->BadFrames);
+        MuyuRecord(L"PenFrames", controller->PenFrames);
         MuyuRecord(L"ReportErrors", controller->ReportErrors);
         MuyuRecord(L"Bridged", controller->Matrix.bridged);
         MuyuRecord(L"WeakFrames", controller->Matrix.continued);
+        MuyuRecord(L"FastMatches", controller->Matrix.fastMatches);
+        MuyuRecord(L"IdChanges", controller->Matrix.replacements);
+        MuyuRecord(L"LastChangeUs", controller->Matrix.lastChangeUs);
+        MuyuRecord(L"LastChangeDistance2", controller->Matrix.lastChangeDistance2);
+        MuyuRecord(L"EmptyLifts", controller->Matrix.emptyLifts);
+        MuyuRecord(L"ForcedLifts", controller->ForcedLifts);
+        MuyuRecord(L"MaxActiveUs", controller->MaxActiveUs);
         MuyuRecord(L"ActiveUs", controller->ActiveIntervals ?
             (ULONG)(controller->ActiveTime / controller->ActiveIntervals / 10) : 0);
     }
@@ -219,6 +230,7 @@ Return Value:
         devContext->PollRecorded = FALSE;
         FT5X_CONTROLLER_CONTEXT *controller = devContext->TouchContext;
         controller->LastContact = 0;
+        controller->LastSample = 0;
         controller->ContactDown = FALSE;
         controller->InvalidFrames = 0;
         RtlZeroMemory(controller->Matrix.slots, sizeof(controller->Matrix.slots));
